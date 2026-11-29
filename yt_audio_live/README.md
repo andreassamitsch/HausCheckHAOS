@@ -1,5 +1,11 @@
 # YouTube Music Live for Home Assistant OS
 
+## Release 0.2.45 – Reliable natural track transitions (29 November 2026)
+
+- Include the final bounded Cast polling interval even when the receiver reports no usable media position. This prevents normal song endings from being misclassified as external stops.
+- Preserve manual early stop, source-change and power-off handling. A receiver-only stop very close to the track end remains ambiguous.
+- Log the observed and projected positions and end decision. Add receiver-free regression tests covering the observed 116-second song, early stop, paused and unknown duration, and seek offsets.
+
 ## Release 0.2.44 – Audio level calibration (25 November 2026)
 
 - Authenticated `GET /api/measure-audio?video_id=...&start=45&duration=25` decodes a bounded sample to null, reports RMS, peak and integrated sample LUFS, without playing audio or storing it. One probe at a time.
