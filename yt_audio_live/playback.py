@@ -666,6 +666,23 @@ class Playback:
 
         threading.Thread(target=work, name="radio-prefetch", daemon=True).start()
 
+    @staticmethod
+    def _classify_idle(duration, position, previous_state, elapsed):
+        """Project the final polling interval for both real and synthetic positions.
+
+        Cast may clear its position on idle or always report zero. The local
+        monotonic clock still advanced while playing between the last two polls.
+        Keep the near-end window bounded; paused/unknown states and early stops
+        must not auto-advance.
+        """
+        projected = position
+        if previous_state == "playing":
+            projected += min(3.5, max(0.0, elapsed))
+        ended = (previous_state == "playing"
+                 and isinstance(duration, (int, float)) and duration > 0
+                 and projected >= float(duration) - 4)
+        return ended, projected
+
     def _poll(self):
         """Only a real track end advances; user-initiated stop disarms playback.
 
@@ -747,21 +764,12 @@ class Playback:
                         duration = self.current.get("duration_seconds")
                         if not isinstance(duration, (int, float)) or duration <= 0:
                             duration = attrs.get("media_duration")
-                        recent_position = self.position
-                        if previous_state == "playing" and self.position_seen:
-                            recent_position += min(3.5, max(0.0, now - self.position_observed_monotonic))
-                        if isinstance(duration, (int, float)) and duration > 0:
-                            # Keep this deliberately tight: stopping 20 seconds before
-                            # the end must never be mistaken for finishing a song.
-                            ended = self.position_seen and recent_position >= float(duration) - 4
-                            # Without a trustworthy Cast position, use the
-                            # locally advanced clock up to this poll. The last
-                            # ~2.5 seconds may have elapsed since the previous
-                            # observation, so include recent_position too.
-                            if not self.position_seen and previous_state == "playing" and recent_position >= float(duration) - 3:
-                                ended = True
-                        else:
-                            ended = False  # unknown duration: safer to stop than skip
+                        ended, recent_position = self._classify_idle(
+                            duration, self.position, previous_state,
+                            now - self.position_observed_monotonic)
+                        LOG.info("cast_idle_decision video_id=%s previous=%s position=%.1f projected=%.1f duration=%s position_seen=%s ended=%s",
+                                 expected, previous_state, self.position, recent_position,
+                                 duration, self.position_seen, ended)
                         action = "ended" if ended else "external_stop"
                 elif state in ("idle", "off") and not self.playing_seen and now - self.started_at > 25:
                     action = "external_stop"
