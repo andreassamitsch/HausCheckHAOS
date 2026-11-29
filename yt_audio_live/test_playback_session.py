@@ -85,6 +85,23 @@ class QueueSessionTests(unittest.TestCase):
         self.p.resume()
         self.assertIn("offset=30", self.p._service.call_args.args[1]["media_content_id"])
 
+    def test_idle_projects_last_poll_without_cast_position(self):
+        # Actual incident: Dean Martin, 116s track, local clock at 112.7s.
+        ended, projected = playback.Playback._classify_idle(116, 112.7, "playing", 2.5)
+        self.assertTrue(ended)
+        self.assertAlmostEqual(projected, 115.2)
+
+    def test_idle_early_manual_stop_does_not_advance(self):
+        for state, position, elapsed in (("playing", 96, 2.5),
+                                         ("playing", 96, 100),
+                                         ("paused", 115, 2.5),
+                                         ("unknown", 115, 2.5)):
+            self.assertFalse(playback.Playback._classify_idle(116, position, state, elapsed)[0])
+        self.assertFalse(playback.Playback._classify_idle(None, 115, "playing", 2.5)[0])
+
+    def test_idle_near_end_with_seek_offset(self):
+        self.assertTrue(playback.Playback._classify_idle(124, 120, "playing", 2.5)[0])
+
     def test_natural_end_retains_history_without_auto_continue(self):
         self.p.set_auto_continue(False)
         self.p.start(track(1), [track(2)])
