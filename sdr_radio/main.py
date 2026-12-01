@@ -684,6 +684,45 @@ class RadioOutput:
         path = "/live/" + HLS_PLAYLIST if self.hls_mode else "/stream.mp3"
         return STREAM_BASE + path + "?session=" + session
 
+    def _cast_metadata(self):
+        """One-time metadata for the native Google Cast Android media controls.
+
+        Never re-LOAD a running HLS stream when a radio track changes:
+        that would interrupt audio and could accidentally resume after Stop.
+        """
+        try:
+            status_fn = globals().get("view_status")
+            state = status_fn() if callable(status_fn) else radio.status()
+        except (RuntimeError, ValueError, KeyError, TypeError):
+            state = radio.status()
+        station = state.get("station") or {}
+        song = state.get("song") or {}
+        frequency = state.get("frequency")
+        station_name = str(station.get("name") or
+                           (f"UKW {frequency:.1f} MHz" if frequency is not None
+                            else "SDR UKW Radio")).strip()[:100]
+        artist = str(song.get("artist") or "").strip()[:100]
+        song_title = str(song.get("title") or "").strip()[:140]
+        # Existing RDS song data is useful at start, but will not dynamically
+        # refresh inside the stock Default Media Receiver.
+        title = song_title or station_name
+        metadata = {
+            "metadataType": 3,
+            "title": title,
+            "artist": artist or "Live-Radio",
+            "albumName": station_name,
+            "albumArtist": "SDR UKW Radio",
+        }
+        if frequency is not None:
+            metadata["subtitle"] = f"{station_name} · {frequency:.1f} MHz · LIVE"
+        # Cover first, with the station logo as a fallback.
+        # Cast/Android fetch the image URL directly; we cache no image files.
+        for value in (song.get("cover_url"), station.get("favicon")):
+            if isinstance(value, str) and value.startswith("https://"):
+                metadata["images"] = [{"url": value}]
+                break
+        return metadata
+
     def _send_play(self, entity):
         token = secrets.token_hex(16)
         # Cast handles HLS live AAC as individually downloaded short segments.
@@ -693,11 +732,14 @@ class RadioOutput:
                    and hls.ready(timeout=7))
         self.hls_mode = bool(use_hls)
         url = self._url(token)
+        extra = {"stream_type": "LIVE"}
+        if entity == SOUNDBAR_CAST:
+            extra["metadata"] = self._cast_metadata()
         ha_request("services/media_player/play_media", {
             "entity_id": entity, "media_content_id": url,
             "media_content_type": (
                 "application/vnd.apple.mpegurl" if use_hls else "audio/mpeg"),
-            "extra": {"stream_type": "LIVE"}})
+            "extra": extra})
         self.session = token
         self.active = entity
         self.last_play_at = time.monotonic()
