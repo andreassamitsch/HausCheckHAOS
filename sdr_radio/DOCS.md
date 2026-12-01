@@ -114,3 +114,16 @@ Bei erneutem Abbruch ist zuerst in `recent_streams` zu prüfen, ob die Cast-Verb
 Standard `stream_http_profile: chunked` (HTTP/1.1 Transfer-Encoding: chunked), optional `close` (bisheriger endloser Stream ohne Content-Length). MP3 Stereo 160 kbit/s. HTTP/1.0-Clients nutzen automatisch Close-Framing. Port 8099 bleibt nur für Stream/Health offen.
 
 Ein expliziter Play-Befehl erstellt eine neue Stream-Sitzung. MQTT meldet `output_playing` nur bei bestätigter Cast-Wiedergabe der gleichen URL und frischen übertragenen Audiodaten. Die Samsung-Soundbar erhält bei einem tatsächlichen Socket-Abbruch nach 12 Sekunden maximal drei Wiederverbindungsversuche in zehn Minuten, sofern Cast weiterhin genau diese Sitzung als playing meldet und die lokale Quelle unverändert ist. Ein Stopp, eine Pause oder ein erkannter Quellenwechsel beendet die automatische Wiederverbindung. Falls ein Empfänger einen absichtlichen Stopp fälschlich weiter als playing meldet, kann dieser nicht sicher von einem technischen Abbruch unterschieden werden. Keine Wiedergabe beim App-Start. Andere Ausgabegeräte erhalten keine automatische Wiederverbindung.
+
+
+## Google Cast stabilisieren: HLS ab 0.5.5
+
+Am 1.12.2026 um 16:06:18 trennte die Samsung S800D wieder die HTTP-Verbindung nach 52.397.760 Byte (ca. 50 MiB) und 43m40s mit BrokenPipeError. Vorherige Cast-Trennungen lagen auffallend oft bei 20/30/40 MiB. Der SDR- und RDS-Empfang waren durchgehend aktiv.
+
+Daher **Cast auf HLS-Live-AAC** umgestellt: `/live/radio.m3u8`, kurze ca. 3-Sekunden-Segmente `/live/segNNNNNNNN.ts`, MPEG-TS + AAC-LC Stereo 128kbit. Jeder Segment-HTTP-Request hat eine begrenzte Länge; die Gesamtwiedergabe kann unbeschränkt laufen. Das Google-Cast-Gerät bekommt `application/vnd.apple.mpegurl` und `stream_type=LIVE`. Andere Geräte und der Browser verwenden weiterhin den unveränderten MP3- bzw. PCM-Stream. Nur **ein SDR-Tuner**, kein zusätzlicher DVB-Stick.
+
+Die Segmentdateien und die Playlist werden von FFmpeg ausschließlich unter `/dev/shm/hauscheck_sdr_hls` geschrieben (**RAM-tmpfs, kein persistentes Laufwerk**). Maximal ca. 7 Segmente in der Playlist und zwei zum verzögerten Löschen, sodass keine dauerhafte Cache-Ansammlung entsteht.
+
+Wenn die Playlist nach 7 Sekunden nicht verfügbar ist, startet der explizit ausgelöste Play-Befehl die gewohnte MP3-Variante als Fallback. HLS-Prozess und MP3-Prozess sind entkoppelt: ein HLS-Problem darf das MP3-Radio nicht stoppen. Stream-Status unter `/api/status` → `hls` einschließlich Segment-Request-Zähler und Fehler. Das verwendete Format wird beim Start geloggt. **Kein automatisches Wiederanlaufen nach Stop an der Soundbar.**
+
+Wichtig: Ein Update beendet die bisher laufende Wiedergabe. Die neue Streamart wird erst durch manuelles Play auf der Dashboard-Karte gestartet. Die 30-/50-MiB-Abbruchschwelle ist zwar eine konkrete Beobachtung, aber das genaue Verhalten der Cast-Firmware konnte bisher nicht direkt aus dem Geräteprotokoll nachgewiesen werden.
