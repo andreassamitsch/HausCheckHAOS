@@ -689,7 +689,8 @@ class RadioOutput:
         # Cast handles HLS live AAC as individually downloaded short segments.
         # This avoids its recurring large-single-MP3-connection cutoffs.
         # Use the known-good MP3 stream for non-Cast outputs or if HLS fails.
-        use_hls = entity == SOUNDBAR_CAST and hls.ready(timeout=7)
+        use_hls = (entity == SOUNDBAR_CAST and globals().get("hls") is not None
+                   and hls.ready(timeout=7))
         self.hls_mode = bool(use_hls)
         url = self._url(token)
         ha_request("services/media_player/play_media", {
