@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7 – 2026-12-01
+- Bei manuell gestarteter Cast-Wiedergabe Metadaten direkt im Cast-Mediasession-LOAD: Sendername, Frequenz, RDS-Titel, Interpret und Bild (YouTube-Music-Cover; Senderlogo als Fallback).
+- Standard MusicTrackMediaMetadata (Typ 3), Albumname = Sendername; Android- und Cast-Oberflächen können diese Felder anzeigen.
+- Keine automatische neue Wiedergabe beim RDS-Songwechsel und keine HLS-Unterbrechung für dynamische Coverwechsel. Der stock Google Cast Default Media Receiver zeigt die Metadaten vom Start der Sitzung.
+- Testfälle für Metadaten und manuelle Start-/Stop-Semantik.
+
 ## 0.5.6 – 2026-12-01
 - Offline-Regressionstests für die bisherige MP3-/Stop-Logik bleiben trotz optionalem HLS-Ausgang ausführbar. Build-Fix.
 
