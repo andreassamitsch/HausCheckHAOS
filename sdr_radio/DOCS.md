@@ -127,3 +127,17 @@ Die Segmentdateien und die Playlist werden von FFmpeg ausschließlich unter `/de
 Wenn die Playlist nach 7 Sekunden nicht verfügbar ist, startet der explizit ausgelöste Play-Befehl die gewohnte MP3-Variante als Fallback. HLS-Prozess und MP3-Prozess sind entkoppelt: ein HLS-Problem darf das MP3-Radio nicht stoppen. Stream-Status unter `/api/status` → `hls` einschließlich Segment-Request-Zähler und Fehler. Das verwendete Format wird beim Start geloggt. **Kein automatisches Wiederanlaufen nach Stop an der Soundbar.**
 
 Wichtig: Ein Update beendet die bisher laufende Wiedergabe. Die neue Streamart wird erst durch manuelles Play auf der Dashboard-Karte gestartet. Die 30-/50-MiB-Abbruchschwelle ist zwar eine konkrete Beobachtung, aber das genaue Verhalten der Cast-Firmware konnte bisher nicht direkt aus dem Geräteprotokoll nachgewiesen werden.
+
+
+## Android-Mediensteuerung über Cast (ab 0.5.7)
+
+Auf dem Galaxy S23 stammt die sichtbare Mediensteuerung vom Google-Cast-Dienst und dessen **Default Media Receiver**, nicht von einer eigenen Android-Audioübertragung. Der Ton fließt weiterhin direkt zwischen Home Assistant und der Samsung Soundbar. Beim **expliziten** Play durch die Radio-Karte wird an `media_player.play_media` ein Cast-kompatibles MusicTrack-Metadatenobjekt übermittelt:
+
+- `title`: aktueller RDS-Songtitel, ersatzweise Sendername.
+- `artist`: RDS-Interpret, ersatzweise „Live-Radio“.
+- `albumName`: verifizierter UKW-Sendername.
+- `subtitle`: Sendername und MHz; die Anzeige hängt vom Android-Gerät ab.
+- `images`: aktuelles YouTube-Music-Cover, ersatzweise Senderlogo.
+- `stream_type`: weiterhin `LIVE`, Cast-HLS-Medienformat bleibt unverändert.
+
+Der **App-Name** „Default Media Receiver“ bleibt, da dieser von Googles Cast-App bestimmt wird. Pausieren/Fortsetzen und weitere Medientasten hängen von den von Cast zur Verfügung gestellten Fähigkeiten ab. Die Song- und Cover-Metadaten werden vom Standardreceiver normalerweise nur beim Start einer Stream-Sitzung übernommen, nicht bei jedem Songwechsel: Deshalb **kein unaufgefordertes Reload/Autoplay**, da es die HLS-Wiedergabe unterbrechen würde. Für laufend aktualisierte Titel im Android-Schnelleinstellungsplayer wäre eine eigene Cast-Receiver-App oder Android-MediaSession-Anwendung erforderlich. Die RDS-Titel bleiben währenddessen auf der Lovelace-Radiokarte aktuell.
