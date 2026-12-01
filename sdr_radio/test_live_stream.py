@@ -67,6 +67,47 @@ class Tests(unittest.TestCase):
     def connected(self):
         self.radio.stream_clients[object()]={"session":self.out.session,"last_write":self.now}
         self.assertTrue(self.out.output_state()["output_playing"])
+    def test_cast_android_metadata_on_manual_play(self):
+        # The default receiver gets a MusicTrackMediaMetadata object.
+        # It is sent only with an explicitly requested PLAY.
+        self.ns["view_status"] = lambda: {
+            "frequency": 99.7,
+            "station": {"name": "Antenne Steiermark",
+                        "favicon": "https://example.org/station.png"},
+            "song": {"artist": "Artist", "title": "Live UKW Track",
+                     "cover_url": "https://example.org/cover.jpg"}
+        }
+        self.out.play(None)
+        payload = self.calls[-1][1]
+        meta = payload["extra"]["metadata"]
+        self.assertEqual(meta["metadataType"], 3)
+        self.assertEqual(meta["title"], "Live UKW Track")
+        self.assertEqual(meta["artist"], "Artist")
+        self.assertEqual(meta["albumName"], "Antenne Steiermark")
+        self.assertEqual(meta["images"], [{"url": "https://example.org/cover.jpg"}])
+        self.assertEqual(payload["extra"]["stream_type"], "LIVE")
+        # A track change cannot restart Cast by itself.
+        self.ns["view_status"] = lambda: {
+            "frequency": 99.7, "station": {"name": "Antenne Steiermark"},
+            "song": {"artist": "Other", "title": "Another Song"}
+        }
+        self.out.output_state()
+        self.assertEqual(len([c for c in self.calls if
+                              c[0] == "services/media_player/play_media"]), 2)
+
+    def test_cast_station_logo_if_cover_missing(self):
+        self.ns["view_status"] = lambda: {
+            "frequency": 99.7,
+            "station": {"name": "Antenne Steiermark",
+                        "favicon": "https://example.org/logo.png"},
+            "song": {}
+        }
+        self.out.play(None)
+        meta = self.calls[-1][1]["extra"]["metadata"]
+        self.assertEqual(meta["title"], "Antenne Steiermark")
+        self.assertEqual(meta["artist"], "Live-Radio")
+        self.assertEqual(meta["images"], [{"url": "https://example.org/logo.png"}])
+
     def test_status_and_retry(self):
         self.assertFalse(self.out.output_state()["output_playing"])
         self.connected()
