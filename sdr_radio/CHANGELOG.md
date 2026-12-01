@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 – 2026-12-01
+- Für Samsung Soundbar per Google Cast wird beim **manuellen Play** jetzt HLS-Live-AAC mit kurzen 3-Sekunden-Segmenten statt einer einzigen MP3-Dauerverbindung genutzt. Das vermeidet wiederholte Cast-Abbrüche bei ca. 20/30/40/50 MiB.
+- HLS-Playlist und Segmentdateien liegen ausschließlich im RAM unter `/dev/shm/hauscheck_sdr_hls`. Es werden nur wenige Stücke gehalten, ältere automatisch gelöscht; keine MP3-/AAC-Dateien auf dem Host gespeichert.
+- HLS-Encoder ist vom bestehenden Stereo-MP3-Encoder entkoppelt; bei Fehlern wird für neue Wiedergabe automatisch der bisherige MP3-Stream verwendet.
+- Diagnostik: `/api/status` bietet `hls.active`, `hls.ready`, HTTP-Playlist- und Segment-Zähler.
+- Beibehaltung von RDS, Stereo, Lautstärke und Favoriten. Bei manuellem Gerätestopp erfolgt **kein** automatischer Wiedergabestart.
+
 ## 0.5.4 – 2026-11-26
 - HTTP/1.1 Chunked als Standard für Live-MP3; HTTP/1.0/Close als Kompatibilitätsprofil. Stereo bleibt bei 160 kbit/s, ICY-Bitrate korrigiert.
 - Beide Startwege nutzen dieselbe explizite LIVE-Kennzeichnung und sitzungsbezogene Stream-Überwachung.
