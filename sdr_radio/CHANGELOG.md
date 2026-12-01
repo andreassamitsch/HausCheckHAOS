@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.6 – 2026-12-01
+- Offline-Regressionstests für die bisherige MP3-/Stop-Logik bleiben trotz optionalem HLS-Ausgang ausführbar. Build-Fix.
+
 ## 0.5.5 – 2026-12-01
 - Für Samsung Soundbar per Google Cast wird beim **manuellen Play** jetzt HLS-Live-AAC mit kurzen 3-Sekunden-Segmenten statt einer einzigen MP3-Dauerverbindung genutzt. Das vermeidet wiederholte Cast-Abbrüche bei ca. 20/30/40/50 MiB.
 - HLS-Playlist und Segmentdateien liegen ausschließlich im RAM unter `/dev/shm/hauscheck_sdr_hls`. Es werden nur wenige Stücke gehalten, ältere automatisch gelöscht; keine MP3-/AAC-Dateien auf dem Host gespeichert.
