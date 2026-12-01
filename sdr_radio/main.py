@@ -27,6 +27,7 @@ from sdr_scan import scan_spectrum, find_next
 from rds_state import RDSState
 from rtr_catalog import RtrCatalog
 from mqtt_bridge import RadioMqttBridge
+from hls_stream import HlsStream, PLAYLIST as HLS_PLAYLIST
 
 DATA = Path("/data")
 OPTIONS_PATH = Path("/data/options.json")
@@ -141,6 +142,7 @@ class Receiver:
                 "scan_duration_ms": self.scan_duration_ms,
                 "listeners": len(self.subscribers) + len(self.pcm_subscribers),
                 "recent_streams": list(self.stream_history)[-6:],
+                "hls": hls.status(),
                 "stream_http_profile": STREAM_HTTP_PROFILE,
                 "mp3_bitrate": MP3_BITRATE,
                 "pcm_listeners": len(self.pcm_subscribers),
@@ -257,6 +259,8 @@ class Receiver:
                     proc.stdin.write(packet)
                 except (BrokenPipeError, OSError, ValueError):
                     break
+                # Independent HLS writer; never block MP3/PCM if it stalls.
+                hls.push(packet)
                 with self.lock:
                     if generation != self.session_gen:
                         break
@@ -337,6 +341,7 @@ class Receiver:
 
     def _stop_locked(self):
         self._stop_tuner_locked()
+        hls.stop()
         self.session_gen += 1
         proc = self.encoder
         self.encoder = None
@@ -370,6 +375,10 @@ class Receiver:
                   "-c:a", "libmp3lame", "-b:a", str(MP3_BITRATE) + "k",
                   "-write_xing", "0", "-flush_packets", "1",
                   "-f", "mp3", "pipe:1"]
+        try:
+            hls.start()
+        except (OSError, RuntimeError) as exc:
+            print("HLS-Start fehlgeschlagen: " + str(exc), flush=True)
         self.encoder = subprocess.Popen(ffmpeg, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         bufsize=0)
@@ -553,6 +562,7 @@ class Receiver:
 
 
 radio = Receiver()
+hls = HlsStream()
 metadata = Metadata()
 rds = RDSState()
 rtr = RtrCatalog()
@@ -626,6 +636,7 @@ class RadioOutput:
         self.selected = selected if selected.startswith("media_player.") else SOUNDBAR_CAST
         self.active = None
         self.session = None
+        self.hls_mode = False
         self.last_play_at = 0.0
         self.last_frequency = float(data.get("last_frequency") or 99.7)
         self.seen = False
@@ -641,6 +652,7 @@ class RadioOutput:
     def _disarm(self, reason):
         self.active = None
         self.session = None
+        self.hls_mode = False
         self.seen = False
         self.recovering = False
         self.status_reason = reason
@@ -668,22 +680,37 @@ class RadioOutput:
             return {"selected_output": self.selected, "active_output": self.active,
                     "last_frequency": self.last_frequency}
 
-    @staticmethod
-    def _url(session):
-        return STREAM_BASE + "/stream.mp3?session=" + session
+    def _url(self, session):
+        path = "/live/" + HLS_PLAYLIST if self.hls_mode else "/stream.mp3"
+        return STREAM_BASE + path + "?session=" + session
 
     def _send_play(self, entity):
         token = secrets.token_hex(16)
+        # Cast handles HLS live AAC as individually downloaded short segments.
+        # This avoids its recurring large-single-MP3-connection cutoffs.
+        # Use the known-good MP3 stream for non-Cast outputs or if HLS fails.
+        use_hls = entity == SOUNDBAR_CAST and hls.ready(timeout=7)
+        self.hls_mode = bool(use_hls)
+        url = self._url(token)
         ha_request("services/media_player/play_media", {
-            "entity_id": entity, "media_content_id": self._url(token),
-            "media_content_type": "audio/mpeg",
+            "entity_id": entity, "media_content_id": url,
+            "media_content_type": (
+                "application/vnd.apple.mpegurl" if use_hls else "audio/mpeg"),
             "extra": {"stream_type": "LIVE"}})
         self.session = token
         self.active = entity
         self.last_play_at = time.monotonic()
         self.seen = False
+        print("SDR-Ausgabe gestartet: " +
+              ("HLS AAC (Cast)" if use_hls else "MP3 LIVE") +
+              " auf " + entity, flush=True)
 
     def _stream(self, now):
+        if self.hls_mode:
+            h = hls.status()
+            fresh = h["active"] and h["http_age_s"] is not None and h["http_age_s"] < 20
+            connected = h["active"] and h["ready"]
+            return fresh, connected, None
         with radio.lock:
             clients = [x for x in radio.stream_clients.values()
                        if x["session"] == self.session]
@@ -878,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
     def log_message(self, fmt, *args):
-        if "/stream.mp3" not in self.path:
+        if "/stream.mp3" not in self.path and "/live/" not in self.path:
             print("HTTP " + (fmt % args), flush=True)
 
     def reply(self, status, value):
@@ -898,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "frequency": state["frequency"]})
         if path == "/stream.mp3":
             return self.stream()
+        if path.startswith("/live/") and self.public_stream_only:
+            return self.hls_file(path.rsplit("/", 1)[-1])
         if path in ("/pcm", "/pcm-stereo") and not self.public_stream_only:
             return self.pcm_websocket(stereo=path == "/pcm-stereo")
         if self.public_stream_only:
@@ -1004,6 +1033,25 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             self.reply(400, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def hls_file(self, name):
+        data = hls.serve(name)
+        if data is None:
+            return self.reply(503 if name == HLS_PLAYLIST else 404,
+                              {"error": "HLS-Segment noch nicht verfügbar"})
+        self.send_response(200)
+        self.send_header("Content-Type", (
+            "application/vnd.apple.mpegurl" if name == HLS_PLAYLIST
+            else "video/mp2t"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, no-cache")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
     def stream(self):
