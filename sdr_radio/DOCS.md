@@ -1,6 +1,6 @@
 # SDR UKW Radio
 
-Diese experimentelle App nutzt einen USB-Stick auf Basis von RTL2832U/kompatiblem RTL-SDR zum Empfang von **UKW-Radio 87,5–108 MHz**. `rtl_433` selbst decodiert nur Funksensordaten; hier wird das Programm `rtl_fm` benutzt.
+Diese App nutzt einen USB-Stick auf Basis von RTL2832U/kompatiblem RTL-SDR zum Empfang von **UKW-Radio 87,5–108 MHz**. `rtl_433` selbst decodiert nur Funksensordaten; hier wird das Programm `rtl_fm` benutzt.
 
 ## Voraussetzungen
 
@@ -10,7 +10,7 @@ Diese experimentelle App nutzt einen USB-Stick auf Basis von RTL2832U/kompatible
 
 ## Installation
 
-Diese App stammt aus dem bereits eingebundenen Repository `HausCheckHAOS`. Im App-Store nach Updates suchen, SDR UKW Radio installieren und starten. Dann in der App-Oberfläche die Schaltfläche **USB-Empfänger prüfen** verwenden und eine Frequenz wählen.
+Das eigenständige Repository für neue Installationen ist [Homeassistant-RTL-SDR-UKW-Radio](https://github.com/andreassamitsch/Homeassistant-RTL-SDR-UKW-Radio). Die bisherige App im Repository HausCheckHAOS bleibt als Kompatibilitätskopie für bestehende Installationen erhalten. Beide Instanzen dürfen nicht gleichzeitig betrieben werden. Dann in der App-Oberfläche die Schaltfläche **USB-Empfänger prüfen** verwenden und eine Frequenz wählen.
 
 ## Einstellungen
 
