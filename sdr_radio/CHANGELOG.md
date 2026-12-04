@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8 – 2026-12-04
+
+- App als stabil eingestuft und eigenständiges GitHub-Repository eingeführt.
+- Keine Änderung am Wiedergabecode, MQTT-Protokoll oder bestehenden Einstellungen.
+
 ## 0.5.7 – 2026-12-01
 - Bei manuell gestarteter Cast-Wiedergabe Metadaten direkt im Cast-Mediasession-LOAD: Sendername, Frequenz, RDS-Titel, Interpret und Bild (YouTube-Music-Cover; Senderlogo als Fallback).
 - Standard MusicTrackMediaMetadata (Typ 3), Albumname = Sendername; Android- und Cast-Oberflächen können diese Felder anzeigen.
