@@ -1,4 +1,4 @@
-name: "YouTube Music Live (Test)"
+name: "YouTube Music Live"
 slug: "yt_audio_live"
 version: "0.2.45"
 description: "YouTube Music search, playback queue, playlists and radio for HA Cast"
