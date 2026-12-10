@@ -102,4 +102,18 @@ class TestBrowser(unittest.TestCase):
         self.assertEqual(provider_status(raw,"no_street_view",True,{("streetviewpixels-pa.clients6.google.com",403):1}),"provider_access_denied")
         self.assertEqual(provider_status(raw,"no_street_view",True,{("www.google.com",500):1}),"provider_error")
         self.assertEqual(provider_status(raw,"no_street_view",True,{}),"no_street_view")
+    def test_cadastre_point(self):
+        with patch.object(app,"bounded_get",return_value=b'{"parcel":{"area":1461,"owner":"excluded"}}') as get:
+            r=app.cadastre_point(47.0,15.0)
+        self.assertEqual(r["data"]["parcel"]["area"],1461)
+        self.assertNotIn("owner",r["data"]["parcel"])
+        self.assertEqual(get.call_args.args[1]["center"],"15.00000000,47.00000000")
+    def test_cadastre_wms(self):
+        with patch.object(app,"bounded_get",return_value=b'{"features":[]}') as get:
+            r=app.cadastre_wms(47.0,15.0)
+        self.assertEqual(r["data"]["features"],[])
+        self.assertEqual(get.call_args.args[1]["query_layers"],"DKM_GST")
+    def test_cadastre_bad_response(self):
+        with patch.object(app,"bounded_get",return_value=b'<html>error</html>'):
+            with self.assertRaises(HTTPException): app.cadastre_point(47.0,15.0)
 if __name__=="__main__": unittest.main()
