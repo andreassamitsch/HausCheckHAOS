@@ -1,0 +1,79 @@
+import base64
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from PIL import Image
+from app import direct_analysis as direct
+
+
+class DirectAnalysisTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "exports").mkdir()
+        self.path = root / "exports" / "hauscheck_export_h_test.zip"
+        self.request = {"house_id": "h", "analysis_request_id": "r"}
+        jpg = io.BytesIO()
+        Image.new("RGB", (800, 600), "blue").save(jpg, "JPEG")
+        with zipfile.ZipFile(self.path, "w") as archive:
+            archive.writestr("analysis_request.json", json.dumps(self.request))
+            archive.writestr("evidence.json", "ä" * 10000)
+            archive.writestr("documents/test.pdf", b"x" * 25001)
+            archive.writestr("images/01.jpg", jpg.getvalue())
+        for name, value in [("project_dir", lambda _: root),
+                            ("get_house", lambda _: {"id": "h", "status": "active"}),
+                            ("load_latest_request", lambda _: self.request)]:
+            p = patch.object(direct, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.snapshot = direct.get_manifest("h", "r")["snapshot"]
+
+    def test_chunks(self):
+        p = direct.get_file("h", "r", self.snapshot, 2)
+        self.assertEqual(p["next_offset"], 12000)
+        q = direct.get_file("h", "r", self.snapshot, 2, 12000)
+        r = direct.get_file("h", "r", self.snapshot, 2, 24000)
+        self.assertIsNone(r["next_offset"])
+        self.assertEqual(b"".join(base64.b64decode(x["data"]) for x in [p,q,r]), b"x"*25001)
+        t = direct.get_file("h", "r", self.snapshot, 1, encoding="text")
+        self.assertEqual(t["text"], "ä"*4000)
+        self.assertEqual(t["next_offset"], 4000)
+
+    def test_preview(self):
+        preview = direct.get_preview("h", "r", self.snapshot, 3)
+        data = base64.b64decode(preview["data"])
+        self.assertLessEqual(len(data), 24000)
+        with Image.open(io.BytesIO(data)) as img:
+            self.assertEqual(img.format, "JPEG")
+
+    def test_stale(self):
+        with self.assertRaises(HTTPException) as e:
+            direct.get_file("h", "r", "wrong", 1)
+        self.assertEqual(e.exception.status_code, 409)
+        self.request["analysis_request_id"] = "new"
+        with self.assertRaises(HTTPException) as e:
+            direct.get_manifest("h", "r")
+        self.assertEqual(e.exception.status_code, 409)
+
+    def test_submit(self):
+        data = dict(house_id="h", analysis_request_id="r", new_score=75, confidence="mittel",
+                    analysis_date="2026-12-10T10:00:00+00:00", summary="Test", recommendation="Prüfen")
+        with patch.object(direct.package, "load_analysis", return_value=None), patch.object(direct.package, "save_analysis") as save:
+            self.assertTrue(direct.submit("h", "r", self.snapshot, data)["saved"])
+            self.assertEqual(save.call_args.args[1]["source"], "ha_mcp_direct")
+            with self.assertRaises(HTTPException):
+                direct.submit("h", "r", self.snapshot, dict(data, new_score=101))
+        with patch.object(direct.package, "load_analysis", return_value=data), patch.object(direct.package, "save_analysis") as save:
+            self.assertTrue(direct.submit("h", "r", self.snapshot, data)["already_completed"])
+            save.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

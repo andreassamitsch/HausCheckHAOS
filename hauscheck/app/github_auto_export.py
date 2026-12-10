@@ -151,6 +151,15 @@ async def auto_export_house_to_github(house_id: str, *, force: bool = False) -> 
     Automatische Such-/Importpfade werden zusammengefasst. Ein bewusster manueller Neustart
     verwendet ``force=True`` und darf einen laufenden Auftrag ausdrücklich ersetzen.
     """
+    # Direct mode is explicit and opt-in. The existing GitHub path remains the fallback.
+    if _truthy(_load_options().get("direct_analysis_enabled"), False):
+        from app.direct_analysis import prepare_local
+        try:
+            prepare_local(house_id, force=force)
+            return True
+        except Exception as exc:
+            set_pipeline_stage(house_id, "error", "error", "Lokaler Analyseexport fehlgeschlagen.", error=str(exc))
+            return False
     settings = load_auto_export_settings()
     if not settings.ready:
         set_pipeline_stage(

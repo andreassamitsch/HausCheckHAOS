@@ -152,3 +152,31 @@ Strukturierte Werte aus Tabellen, Definitionslisten und Wertelisten haben Vorran
 - Ohne genaue Adresse erfolgt keine belastbare Lageprüfung.
 - Captchas oder Login-Sperren werden nicht umgangen.
 - Werbe- und KI-generierte Inseratbilder werden nicht als Zustandsnachweis verwendet.
+
+
+## Direkte KI-Analyse über HA-MCP (0.17.7)
+
+Die REST-Schnittstelle bleibt durch den bestehenden `api_token` geschützt;
+die Anfrage über `ha_manage_app` benötigt `Authorization: Bearer …`.
+Der Host-Port 8088 muss nicht veröffentlicht werden. Token nicht in URLs,
+Analyseergebnissen oder Protokollen speichern.
+
+- GET `/api/chatgpt/analysis/health`: Verbindung prüfen.
+- GET `/api/chatgpt/analysis/pending?offset=0&limit=20`: offene Hausakten.
+- POST `/api/chatgpt/analysis/{house_id}/prepare`: vorhandenen Auftrag übernehmen
+  oder erstmals lokal bereitstellen. Laufende Aufträge werden nicht ersetzt.
+- GET `/api/chatgpt/analysis/{house_id}/manifest?request_id=…`: Dateiliste und Snapshot.
+- GET `/api/chatgpt/analysis/{house_id}/file/{index}?request_id=…&snapshot=…&encoding=text&offset=0`:
+  Text in Zeichenblöcken (JSON, Markdown, Exposé-Text).
+  Bei `encoding=base64` Byteblöcke von 12.000 Bytes abrufen; `next_offset`
+  verfolgen und alle Blöcke in Reihenfolge zusammensetzen.
+- GET `/api/chatgpt/analysis/{house_id}/preview/{index}?request_id=…&snapshot=…`:
+  vollständiges verkleinertes JPEG als Base64. Für Details volle Datei abrufen.
+- POST `/api/chatgpt/analysis/{house_id}/result?request_id=…&snapshot=…`:
+  JSON gemäß `import_schema.json`, einschließlich Auftrags-ID.
+  Gleiche Rückgabe ist idempotent; geänderte Aufträge/Pakete werden abgelehnt.
+
+Die neue Add-on-Option `direct_analysis_enabled` erzeugt lokale Pakete anstelle
+automatischer GitHub-Exports. Sie ist für den Paralleltest standardmäßig aus.
+Erst nach Prüfung von Bildtransport und Rückimport GitHub-Austausch und die
+bisherige externe Analyseautomation deaktivieren.
