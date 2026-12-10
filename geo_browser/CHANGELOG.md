@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+- Isolated Chromium on-demand Google Maps / Street View viewport using official Maps URLs.
+- Authenticated API, full viewport, heading/pitch/FOV controls and bounded temporary image cache.
+- No automatic consent, bulk extraction, persistent Google profile or scheduled Google analysis.
+
 ## 0.1.0
 - Ingress-only geospatial browser links and open-source imagery transport.
 - Austrian orthophoto and street map via basemap.at; KartaView public photo coverage.

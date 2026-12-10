@@ -1,7 +1,7 @@
 name: "HausCheck Geo Browser"
-version: "0.1.0"
+version: "0.2.0"
 slug: geo_browser
-description: "Kartenlinks und lizenzierte Luft-/Straßenbilder für die persönliche Immobilienanalyse"
+description: "Google Maps Browseransicht und offene Geodaten für Immobilienrecherche"
 url: "https://github.com/andreassamitsch/HausCheckHAOS/tree/main/geo_browser"
 arch:
   - amd64

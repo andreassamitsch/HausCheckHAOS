@@ -59,7 +59,7 @@ def links(lat, lng, heading=0):
     return {
         "google_maps": "https://www.google.com/maps/@" + "?" + urlencode({"api":1, "map_action":"map", "center":center, "zoom":19, "basemap":"satellite"}),
         "google_streetview": "https://www.google.com/maps/@" + "?" + urlencode({"api":1, "map_action":"pano", "viewpoint":center, "heading":heading}),
-        "google_note": "Official browser links only; automated Google Street View screenshot extraction/analysis is not enabled.",
+        "google_note": "Official browser links and on-demand viewport. No batch download or scheduled Google analysis.",
         "open_aerial": "https://basemap.at/orthofoto/",
         "kartaview": "https://kartaview.org/map/"
     }
@@ -95,11 +95,18 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.1.0","google_mode":"official_links_only","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.0","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
     return links(lat,lng,heading)
+
+@APP.get("/api/browser/view", dependencies=[Depends(auth)])
+def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=Query(0,ge=-60,le=60),fov:int=Query(80,ge=20,le=110),mode:str=Query("street",pattern="^(street|satellite)$")):
+    check_coords(lat,lng)
+    from maps_browser import capture
+    raw,meta=capture(lat,lng,heading,pitch,fov,mode)
+    return remember(read_image(raw),meta)
 
 @APP.get("/api/aerial", dependencies=[Depends(auth)])
 def aerial(lat:float, lng:float, zoom:int=Query(18,ge=15,le=19), layer:str=Query("orthofoto", pattern="^(orthofoto|map)$")):
