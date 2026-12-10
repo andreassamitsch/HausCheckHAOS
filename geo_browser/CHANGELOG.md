@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+- Bounded extra rendering wait and blank-viewport check; no false no-imagery status solely from the toast.
+- WebGL and network diagnostics for troubleshooting the normal browser viewport.
+
 ## 0.2.2
 - Visible Street View coverage control and single interactive map-point selection.
 - Explicit no-imagery status and small authenticated viewport previews.

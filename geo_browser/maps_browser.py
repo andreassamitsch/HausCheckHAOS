@@ -1,6 +1,9 @@
 """On-demand normal Google Maps browser viewport, not a panorama/tile API."""
 from __future__ import annotations
 import re
+import io
+from collections import Counter
+from PIL import Image, ImageStat
 import json
 import os
 import tempfile
@@ -112,7 +115,22 @@ def view_status(page,mode,coverage=False,selected=False):
         return "street_view_unverified"
     return "map_view"
 
-def capture(lat,lng,heading,pitch,fov,mode,select_x=None,select_y=None):
+def blank_viewport(raw):
+    # Rendering health only: no feature recognition or location inference.
+    with Image.open(io.BytesIO(raw)) as im:
+        w,h=im.size
+        center=im.convert("L").crop((int(w*.24),int(h*.22),int(w*.82),int(h*.80)))
+        stat=ImageStat.Stat(center)
+        return stat.mean[0]<8 and stat.stddev[0]<8
+
+def render_status(raw,ui_status,street):
+    if not street or ui_status=="consent_required":
+        return ui_status
+    if blank_viewport(raw):
+        return "street_view_blank" if ui_status!="no_street_view" else "no_street_view"
+    return "street_view_visible_unverified"
+
+def capture(lat,lng,heading,pitch,fov,mode,select_x=None,select_y=None,render_wait=8):
     if not GATE.acquire(blocking=False):
         raise HTTPException(429,"Browser already in use")
     try:
@@ -123,8 +141,24 @@ def capture(lat,lng,heading,pitch,fov,mode,select_x=None,select_y=None):
                 stored=load_consent()
                 if stored:
                     context.add_cookies(stored)
-                context.route("**/*",lambda route:route.continue_() if allowed(route.request.url) else route.abort())
+                blocked=Counter()
+                failed=Counter()
+                http_errors=Counter()
+                def route_request(route):
+                    if allowed(route.request.url):
+                        route.continue_()
+                    else:
+                        blocked[urlsplit(route.request.url).hostname or "other"]+=1
+                        route.abort()
+                context.route("**/*",route_request)
                 page=context.new_page()
+                def on_failed(req):
+                    failed[(urlsplit(req.url).hostname or "other",str(req.failure)[:100])]+=1
+                def on_response(resp):
+                    if resp.status>=400:
+                        http_errors[(urlsplit(resp.url).hostname or "other",resp.status)]+=1
+                page.on("requestfailed",on_failed)
+                page.on("response",on_response)
                 url=maps_url(lat,lng,heading,pitch,fov,mode)
                 try:
                     page.goto(url,wait_until="domcontentloaded",timeout=20000)
@@ -148,7 +182,17 @@ def capture(lat,lng,heading,pitch,fov,mode,select_x=None,select_y=None):
                 consent=consent_host(final)
                 # Full visible viewport, including provider credits and controls.
                 raw=page.screenshot(type="jpeg",quality=78,timeout=10000)
-                return raw, {"provider":"Google Maps","view_mode":mode,"source":url,"browser_url":final,"browser_title":page.title()[:200],"consent_required":consent,"consent_action":choice,"consent_saved":saved,"consent_restored":bool(stored),"requested_lat":lat,"requested_lng":lng,"heading":heading,"pitch":pitch,"fov":fov,"status":view_status(page,mode,coverage,selected),"coverage_control_clicked":coverage,"map_point_selected":selected,"note":"Visible Google Maps interface only; verify coverage and actual panorama from the viewport. No automated coverage extraction."}
+                street=mode=="street" or selected
+                if street and not consent and blank_viewport(raw) and render_wait:
+                    page.wait_for_timeout(render_wait*1000)
+                    raw=page.screenshot(type="jpeg",quality=78,timeout=10000)
+                ui_status=view_status(page,mode,coverage,selected)
+                try:
+                    webgl=page.evaluate("() => {try {const c=document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl'));} catch(e) {return false;}}")
+                except Exception:
+                    webgl=None
+                diagnostics={"webgl_available":webgl,"blank_center":blank_viewport(raw),"ui_status":ui_status,"blocked_hosts":[{"host":h,"count":n} for h,n in blocked.most_common(12)],"request_failures":[{"host":k[0],"reason":k[1],"count":n} for k,n in failed.most_common(12)],"http_errors":[{"host":k[0],"status":k[1],"count":n} for k,n in http_errors.most_common(12)]}
+                return raw, {"provider":"Google Maps","view_mode":mode,"source":url,"browser_url":final,"browser_title":page.title()[:200],"consent_required":consent,"consent_action":choice,"consent_saved":saved,"consent_restored":bool(stored),"requested_lat":lat,"requested_lng":lng,"heading":heading,"pitch":pitch,"fov":fov,"status":render_status(raw,ui_status,street),"diagnostics":diagnostics,"coverage_control_clicked":coverage,"map_point_selected":selected,"note":"Visible Google Maps interface only; verify coverage and actual panorama from the viewport. No automated coverage extraction."}
             finally:
                 browser.close()
     except HTTPException:
