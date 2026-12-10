@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+- Reject optional Google cookies via the ordinary consent dialog and persist only the consent choice.
+- Return explicit consent outcome; no cookie acceptance, login or persistent full browser profile.
+
 ## 0.2.0
 - Isolated Chromium on-demand Google Maps / Street View viewport using official Maps URLs.
 - Authenticated API, full viewport, heading/pitch/FOV controls and bounded temporary image cache.
