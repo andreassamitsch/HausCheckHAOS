@@ -180,3 +180,5 @@ Die neue Add-on-Option `direct_analysis_enabled` erzeugt lokale Pakete anstelle
 automatischer GitHub-Exports. Sie ist für den Paralleltest standardmäßig aus.
 Erst nach Prüfung von Bildtransport und Rückimport GitHub-Austausch und die
 bisherige externe Analyseautomation deaktivieren.
+
+Ab 0.17.8: POST `/api/chatgpt/analysis/{house_id}/prepare?force=true` erstellt bewusst einen neuen Auftrag. POST `/api/chatgpt/analysis/requeue` mit JSON `{"house_ids":["id1","id2"]}` startet bis zu fünf aktive Akten neu. Alte Bewertungen bleiben erhalten. Bei unklarer Antwort zuerst die Warteschlange prüfen, bevor derselbe Neustart wiederholt wird.

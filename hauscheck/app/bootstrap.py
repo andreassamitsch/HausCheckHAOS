@@ -181,5 +181,6 @@ register_mail_import(app)
 register_mail_import_source_ui()
 
 # Registriert die token-geschützte direkte Analyse erst nach allen Exportpatches.
-from app.direct_analysis import register_direct_analysis
+from app.direct_analysis import register_direct_analysis, register_direct_retry_ui
 register_direct_analysis(app)
+register_direct_retry_ui(app)
