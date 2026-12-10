@@ -31,4 +31,17 @@ class TestGeo(unittest.TestCase):
             off=v["next_offset"]
         self.assertEqual(len(b"".join(parts)),info["total_bytes"])
         self.assertEqual(Image.open(io.BytesIO(b"".join(parts))).size,(512,512))
+class TestBrowser(unittest.TestCase):
+    def test_allowed(self):
+        from maps_browser import allowed
+        self.assertTrue(allowed("https://www.google.com/maps/"))
+        self.assertTrue(allowed("https://streetviewpixels-pa.googleapis.com/test"))
+        for url in ["http://www.google.com/","https://www.google.com.evil.example/","https://127.0.0.1/","https://www.google.com:8123/","https://user@www.google.com/"]:
+            self.assertFalse(allowed(url))
+    def test_url(self):
+        from maps_browser import maps_url
+        u=maps_url(46.695,15.28,90,0,80,"street")
+        self.assertIn("map_action=pano",u)
+        self.assertIn("heading=90",u)
+        self.assertIn("basemap=satellite",maps_url(46.695,15.28,0,0,80,"satellite"))
 if __name__=="__main__": unittest.main()

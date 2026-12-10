@@ -24,3 +24,7 @@ All /api routes require Authorization: Bearer <configured token>. Never log it.
 - GET /api/image/{image_id}?offset=0 ; concatenate Base64 data until next_offset null (12k bytes aligned).
   Pass result as a JPEG to the model; do not dump Base64 as text. IDs expire after 10 minutes.
   Provider failure or missing coverage is not evidence that a site is quiet.
+
+## 0.2.0: On-demand browser viewport
+
+GET /api/browser/view?lat=46.6953076&lng=15.2798332&mode=street&heading=0&pitch=0&fov=80 opens the ordinary documented Google Maps URL in an isolated Chromium browser, without an API key. mode=satellite opens the satellite map. Requires the same Bearer token as other routes. The viewport includes UI and attribution and is transferred via existing temporary image chunks. No bulk downloads, Google tile API, login, automated consent, persistent browser profile or scheduled Google image analysis. The endpoint fails closed if Chromium sandboxing is unavailable. A screenshot is not evidence that a panorama is available. The earlier reference to Google links only applies to the scheduled analysis; the new route is for manually requested browser viewing. Google Geo Guidelines restrictions still apply.
