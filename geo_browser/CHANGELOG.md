@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+- Optional headed Chromium compatibility mode with isolated virtual display.
+- Documented panorama ID URL parameter and explicit provider error classification.
+
 ## 0.2.3
 - Bounded extra rendering wait and blank-viewport check; no false no-imagery status solely from the toast.
 - WebGL and network diagnostics for troubleshooting the normal browser viewport.

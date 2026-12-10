@@ -37,3 +37,6 @@ Use mode=coverage to open a normal Google road map and click the visible Street 
 
 ## 0.2.3: Rendering diagnostics
 The on-demand browser waits an additional bounded 8 seconds for a blank street viewport (render_wait=0..12). Rendering status distinguishes blank center, explicit Google UI message and nonblank unverified viewport. Diagnostics include WebGL availability and bounded lists of blocked hostnames, request failure reasons and HTTP status codes. No request URLs, headers, cookies, or response bodies are logged. A visible viewport is not confirmation of the correct location. Chromium sandbox and domain restrictions remain enabled.
+
+## 0.2.4: Browser compatibility diagnostic
+An explicitly requested headed=true runs Chromium normally in an isolated Xvfb virtual display, with unchanged sandbox and domain policy. No automatic retry across browser modes, no spoofed browser identity or proxy. Optional pano=<ID from visible Maps UI> uses the documented Maps URL parameter, in street mode only. Blank results accompanied by provider HTTP 401/403 or 5xx are flagged as provider_access_denied or provider_error, not as missing coverage. A provider refusal is not automatically retried. The browser link can be opened manually; no alternate tile endpoint is used.

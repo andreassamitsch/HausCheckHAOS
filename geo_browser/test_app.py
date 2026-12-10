@@ -93,4 +93,13 @@ class TestBrowser(unittest.TestCase):
         Image.new("RGB",(1100,740),"green").save(b,"JPEG")
         self.assertFalse(blank_viewport(b.getvalue()))
         self.assertEqual(render_status(b.getvalue(),"no_street_view",True),"street_view_visible_unverified")
+    def test_pano_url_and_provider_status(self):
+        from maps_browser import maps_url, provider_status
+        self.assertIn("pano=example-123",maps_url(46.695,15.28,0,0,80,"street","example-123"))
+        b=io.BytesIO()
+        Image.new("RGB",(1100,740),"black").save(b,"JPEG")
+        raw=b.getvalue()
+        self.assertEqual(provider_status(raw,"no_street_view",True,{("streetviewpixels-pa.clients6.google.com",403):1}),"provider_access_denied")
+        self.assertEqual(provider_status(raw,"no_street_view",True,{("www.google.com",500):1}),"provider_error")
+        self.assertEqual(provider_status(raw,"no_street_view",True,{}),"no_street_view")
 if __name__=="__main__": unittest.main()
