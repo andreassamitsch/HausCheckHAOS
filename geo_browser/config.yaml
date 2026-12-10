@@ -1,0 +1,20 @@
+name: "HausCheck Geo Browser"
+version: "0.1.0"
+slug: geo_browser
+description: "Kartenlinks und lizenzierte Luft-/Straßenbilder für die persönliche Immobilienanalyse"
+url: "https://github.com/andreassamitsch/HausCheckHAOS/tree/main/geo_browser"
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8097
+panel_admin: true
+panel_icon: mdi:map-search
+panel_title: Geo Browser
+options:
+  api_token: ""
+schema:
+  api_token: password

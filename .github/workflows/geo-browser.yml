@@ -1,0 +1,21 @@
+name: Geo Browser checks
+on:
+  pull_request:
+    paths: ['geo_browser/**', '.github/workflows/geo-browser.yml']
+  push:
+    branches: [main]
+    paths: ['geo_browser/**', '.github/workflows/geo-browser.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r geo_browser/requirements.txt
+      - run: python -m compileall -q geo_browser
+      - run: cd geo_browser && python -m unittest -v test_app
+      - run: docker build -t geo-browser-test geo_browser

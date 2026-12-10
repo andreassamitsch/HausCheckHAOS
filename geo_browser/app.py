@@ -1,0 +1,215 @@
+from __future__ import annotations
+import base64
+import hmac
+import io
+import json
+import math
+import re
+import secrets
+import time
+from collections import OrderedDict
+from pathlib import Path
+from threading import Lock
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Depends, Query
+from fastapi.responses import HTMLResponse
+from PIL import Image, ImageDraw
+
+APP = FastAPI(title="HausCheck Geo Browser")
+Image.MAX_IMAGE_PIXELS = 20_000_000
+CHUNK = 12_000
+LIMIT = 8_000_000
+CACHE: OrderedDict = OrderedDict()
+LOCK = Lock()
+TOKEN = ""
+TILES = "https://mapsneu.wien.gv.at/basemap"
+KV = "https://api.kartaview.org/2.0/photo/"
+HEADERS = {"User-Agent": "HausCheck-Geo-Browser/0.1 (personal property research)", "Accept": "*/*"}
+
+def auth(request: Request):
+    token = TOKEN
+    supplied = request.headers.get("authorization", "")
+    if not token or not hmac.compare_digest(supplied, "Bearer " + token):
+        raise HTTPException(401, "API token required")
+
+def bounded_get(url, params=None, limit=LIMIT):
+    # Fixed, public provider endpoints only. No redirects, no arbitrary URLs.
+    try:
+        with httpx.Client(timeout=12, follow_redirects=False, trust_env=False, headers=HEADERS) as client:
+            with client.stream("GET", url, params=params) as response:
+                response.raise_for_status()
+                chunks = bytearray()
+                for part in response.iter_bytes():
+                    chunks.extend(part)
+                    if len(chunks) > limit:
+                        raise ValueError("provider response exceeds limit")
+                return bytes(chunks)
+    except (httpx.HTTPError, ValueError) as e:
+        raise HTTPException(502, "Provider request failed: " + type(e).__name__)
+
+def check_coords(lat, lng):
+    if not (math.isfinite(lat) and math.isfinite(lng) and 46.3 <= lat <= 49.1 and 9.4 <= lng <= 17.2):
+        raise HTTPException(422, "Coordinates must be within Austria's bounding region")
+
+def links(lat, lng, heading=0):
+    check_coords(lat, lng)
+    center = f"{lat:.7f},{lng:.7f}"
+    return {
+        "google_maps": "https://www.google.com/maps/@" + "?" + urlencode({"api":1, "map_action":"map", "center":center, "zoom":19, "basemap":"satellite"}),
+        "google_streetview": "https://www.google.com/maps/@" + "?" + urlencode({"api":1, "map_action":"pano", "viewpoint":center, "heading":heading}),
+        "google_note": "Official browser links only; automated Google Street View screenshot extraction/analysis is not enabled.",
+        "open_aerial": "https://basemap.at/orthofoto/",
+        "kartaview": "https://kartaview.org/map/"
+    }
+
+def world_pixel(lat, lng, z):
+    n = 256 * (2**z)
+    return ((lng+180)/360*n, (1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2*n)
+
+def remember(image, metadata):
+    b = io.BytesIO()
+    image.convert("RGB").save(b, "JPEG", quality=89, optimize=True)
+    raw = b.getvalue()
+    if len(raw) > LIMIT:
+        raise HTTPException(502, "Image too large")
+    key = secrets.token_hex(16)
+    now = time.monotonic()
+    with LOCK:
+        for k in list(CACHE):
+            if CACHE[k][0] < now:
+                del CACHE[k]
+        CACHE[key] = (now+600, raw)
+        while len(CACHE)>12:
+            CACHE.popitem(last=False)
+    return dict(metadata, image_id=key, width=image.width, height=image.height, total_bytes=len(raw), chunk_bytes=CHUNK, expires_seconds=600, mime_type="image/jpeg")
+
+def read_image(raw):
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            im.load()
+            return im.convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise HTTPException(502, "Provider returned no valid image")
+
+@APP.get("/api/health", dependencies=[Depends(auth)])
+def health():
+    return {"ok":True,"version":"0.1.0","google_mode":"official_links_only","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+
+@APP.get("/api/links", dependencies=[Depends(auth)])
+def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
+    return links(lat,lng,heading)
+
+@APP.get("/api/aerial", dependencies=[Depends(auth)])
+def aerial(lat:float, lng:float, zoom:int=Query(18,ge=15,le=19), layer:str=Query("orthofoto", pattern="^(orthofoto|map)$")):
+    check_coords(lat,lng)
+    px,py=world_pixel(lat,lng,zoom)
+    x,y=int(px)//256,int(py)//256
+    mosaic=Image.new("RGB",(768,768))
+    style,ext=("bmaporthofoto30cm","jpeg") if layer=="orthofoto" else ("geolandbasemap","png")
+    for dy in range(-1,2):
+        for dx in range(-1,2):
+            url=f"{TILES}/{style}/normal/google3857/{zoom}/{y+dy}/{x+dx}.{ext}"
+            tile=read_image(bounded_get(url,limit=1_000_000))
+            if tile.size!=(256,256):
+                raise HTTPException(502,"Unexpected tile size")
+            mosaic.paste(tile,((dx+1)*256,(dy+1)*256))
+    # Exact center, cropped to 512px; attribution is not cropped out.
+    cx=256+px%256
+    cy=256+py%256
+    image=mosaic.crop((round(cx-256),round(cy-256),round(cx+256),round(cy+256)))
+    draw=ImageDraw.Draw(image)
+    draw.rectangle((0,490,512,512),fill="white")
+    draw.text((6,495),"Datenquelle: basemap.at | CC BY 4.0",fill="black")
+    return remember(image,{"provider":"basemap.at","license":"CC BY 4.0","attribution":"Datenquelle: basemap.at","source":"https://basemap.at/orthofoto/","lat":lat,"lng":lng,"zoom":zoom,"layer":layer,"meters_per_pixel":round(156543.03392*math.cos(math.radians(lat))/(2**zoom),3),"north_up":True,"center_pixel":[256,256]})
+
+def kv_json(url, params=None):
+    try:
+        obj=json.loads(bounded_get(url,params,limit=2_000_000))
+        if obj.get("status",{}).get("httpCode",200)!=200:
+            raise ValueError("provider API error")
+        return obj["result"]["data"]
+    except (KeyError,ValueError,TypeError):
+        raise HTTPException(502,"Unexpected KartaView response")
+
+def distance(lat,lng,lat2,lng2):
+    return math.hypot((lat2-lat)*111195,(lng2-lng)*111195*math.cos(math.radians(lat)))
+
+@APP.get("/api/street/nearby", dependencies=[Depends(auth)])
+def nearby(lat:float,lng:float,radius:int=Query(250,ge=1,le=500)):
+    check_coords(lat,lng)
+    records=kv_json(KV,{"lat":lat,"lng":lng,"radius":radius,"zoomLevel":18,"join":"sequence"})
+    if not isinstance(records,list):
+        raise HTTPException(502,"Unexpected KartaView photo list")
+    result=[]
+    for record in records:
+        try:
+            if record.get("visibility","public")!="public" or record.get("status","active")!="active":
+                continue
+            a,b=float(record["lat"]),float(record["lng"])
+            d=distance(lat,lng,a,b)
+            pid=str(record["id"])
+            if d>radius or not pid.isdigit():
+                continue
+            result.append({"photo_id":pid,"lat":a,"lng":b,"distance_m":round(d),"heading":record.get("heading"),"shot_date":record.get("shotDate"),"sequence_id":record.get("sequenceId") or (record.get("sequence") or {}).get("id")})
+        except (KeyError,ValueError,TypeError):
+            continue
+    return {"provider":"KartaView","radius_m":radius,"photos":sorted(result,key=lambda r:r["distance_m"])[:8],"note":"No results means no returned public coverage, not proof of no street images."}
+
+def approved_photo(url):
+    p=urlsplit(url)
+    return p.scheme=="https" and not p.username and not p.password and p.port in (None,443) and bool(re.fullmatch(r"storage\d+\.openstreetcam\.org|cdn\.kartaview\.org",p.hostname or "")) and p.path.startswith("/files/photo/")
+
+@APP.get("/api/street/photo/{photo_id}", dependencies=[Depends(auth)])
+def photo(photo_id:str):
+    if not re.fullmatch(r"\d{1,20}",photo_id):
+        raise HTTPException(422,"Invalid photo id")
+    rec=kv_json(KV+photo_id)
+    if not isinstance(rec,dict) or rec.get("visibility")!="public" or rec.get("status")!="active" or rec.get("autoImgProcessingStatus")!="FINISHED":
+        raise HTTPException(404,"No verified public processed photo")
+    url=rec.get("fileurlProc") or rec.get("fileurlTh") or ""
+    if not approved_photo(url):
+        raise HTTPException(502,"Unapproved photo host")
+    image=read_image(bounded_get(url))
+    image.thumbnail((1200,900))
+    source=f"https://kartaview.org/details/{rec.get('sequenceId','')}/{rec.get('sequenceIndex','')}/"
+    attribution=f"KartaView contributors | CC BY-SA 4.0 | Photo {photo_id}"
+    author=rec.get("username") or rec.get("userName")
+    if author:
+        attribution=f"KartaView / {str(author)[:100]} | CC BY-SA 4.0"
+    return remember(image,{"provider":"KartaView","license":"CC BY-SA 4.0","attribution":attribution,"source":source,"photo_id":photo_id,"lat":rec.get("lat"),"lng":rec.get("lng"),"heading":rec.get("heading"),"shot_date":rec.get("shotDate"),"modified":"resized JPEG"})
+
+@APP.get("/api/image/{image_id}", dependencies=[Depends(auth)])
+def image_chunk(image_id:str,offset:int=Query(0,ge=0)):
+    if not re.fullmatch(r"[a-f0-9]{32}",image_id):
+        raise HTTPException(404,"No image")
+    with LOCK:
+        entry=CACHE.get(image_id)
+        if not entry or entry[0]<time.monotonic():
+            CACHE.pop(image_id,None)
+            raise HTTPException(404,"Image expired")
+        raw=entry[1]
+    if offset>=len(raw) or offset%CHUNK:
+        raise HTTPException(416,"Invalid offset")
+    end=min(offset+CHUNK,len(raw))
+    return {"data":base64.b64encode(raw[offset:end]).decode(),"offset":offset,"next_offset":end if end<len(raw) else None,"total":len(raw),"mime_type":"image/jpeg"}
+
+@APP.get("/",response_class=HTMLResponse)
+def index():
+    return """<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HausCheck Geo Browser</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:16px}input,button{padding:10px;font:inherit;width:100%;box-sizing:border-box;margin:5px 0}a{display:block;margin:18px 0}small{color:gray}</style><h1>HausCheck Geo Browser</h1><p>Google Maps und Street View über offizielle Links öffnen. Die automatische Bildanalyse nutzt offene Datenquellen.</p><label>Breitengrad<input id="lat" type="number" step="any" value="46.6953076"></label><label>Längengrad<input id="lng" type="number" step="any" value="15.2798332"></label><button id="go">Kartenlinks erstellen</button><section id="links"></section><p><small>Bild-API nur über authentifizierten HA-MCP-Zugriff. Keine Google-Bildextraktion.</small></p><script>document.getElementById('go').onclick=()=>{const lat=Number(document.getElementById('lat').value),lng=Number(document.getElementById('lng').value);if(!Number.isFinite(lat)||!Number.isFinite(lng)||lat<46.3||lat>49.1||lng<9.4||lng>17.2)return;const center=encodeURIComponent(lat+','+lng);const root=document.getElementById('links');root.replaceChildren();for(const [name,url] of [['Google Maps – Satellit','https://www.google.com/maps/@?api=1&map_action=map&basemap=satellite&zoom=19&center='+center],['Google Street View','https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+center],['Basemap Orthofoto','https://basemap.at/orthofoto/'],['KartaView','https://kartaview.org/map/']]){const a=document.createElement('a');a.textContent=name;a.href=url;a.target='_blank';a.rel='noopener noreferrer';root.append(a)}};document.getElementById('go').click()</script></html>"""
+
+if __name__=="__main__":
+    # Supervisor writes options as root; verify token in memory before dropping UID.
+    # HA Ingress is the only exposed route. No HA token, mounts, or capabilities.
+    import os
+    import uvicorn
+    try:
+        TOKEN = json.loads(Path("/data/options.json").read_text()).get("api_token", "")
+    except (OSError, ValueError):
+        TOKEN = ""
+    if os.getuid() == 0:
+        os.setgroups([])
+        os.setgid(10001)
+        os.setuid(10001)
+    uvicorn.run(APP,host="0.0.0.0",port=8097,access_log=False)
