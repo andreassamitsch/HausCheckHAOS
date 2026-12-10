@@ -44,4 +44,21 @@ class TestBrowser(unittest.TestCase):
         self.assertIn("map_action=pano",u)
         self.assertIn("heading=90",u)
         self.assertIn("basemap=satellite",maps_url(46.695,15.28,0,0,80,"satellite"))
+    def test_consent_filter_and_storage(self):
+        import tempfile
+        from pathlib import Path
+        import maps_browser as m
+        good={"name":"SOCS","domain":".google.com","value":"test","secure":True,"expires":-1,"path":"/"}
+        bad=[dict(good,name="SID"),dict(good,domain=".google.com.evil.example"),dict(good,secure=False),dict(good,expires=1)]
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(m,"CONSENT_FILE",Path(d)/"consent.json"):
+                self.assertEqual(m.load_consent(),[])
+                self.assertTrue(m.save_consent([good]+bad))
+                self.assertEqual(m.load_consent(),[good])
+                self.assertEqual(m.CONSENT_FILE.stat().st_mode & 0o777,0o600)
+    def test_consent_host(self):
+        from maps_browser import consent_host
+        self.assertTrue(consent_host("https://consent.google.com/m"))
+        self.assertFalse(consent_host("https://www.google.com/maps/"))
+        self.assertFalse(consent_host("https://consent.google.com.evil.example/m"))
 if __name__=="__main__": unittest.main()

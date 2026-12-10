@@ -95,7 +95,7 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.0","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.1","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
@@ -216,6 +216,10 @@ if __name__=="__main__":
     except (OSError, ValueError):
         TOKEN = ""
     if os.getuid() == 0:
+        consent_dir = Path("/data/geo_browser")
+        consent_dir.mkdir(mode=0o700, exist_ok=True)
+        os.chown(consent_dir, 10001, 10001)
+        consent_dir.chmod(0o700)
         os.setgroups([])
         os.setgid(10001)
         os.setuid(10001)
