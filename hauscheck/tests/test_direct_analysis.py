@@ -62,6 +62,18 @@ class DirectAnalysisTest(unittest.TestCase):
             direct.get_manifest("h", "r")
         self.assertEqual(e.exception.status_code, 409)
 
+    def test_force_prepare(self):
+        def new_package(house_id):
+            self.request = {"house_id": house_id, "analysis_request_id": "new"}
+        with patch("app.analysis_request_guard.create_analysis_zip_with_request", side_effect=new_package) as exporter, patch.object(direct.package, "load_analysis", return_value={"analysis_request_id": "r"}), patch.object(direct, "set_pipeline_stage") as stage:
+            self.assertEqual(direct.prepare_local("h", force=True)["analysis_request_id"], "new")
+            exporter.assert_called_once_with("h")
+            self.assertEqual(stage.call_args.args[1], "waiting_analysis")
+        with patch("app.analysis_request_guard.create_analysis_zip_with_request"):
+            with self.assertRaises(HTTPException) as e:
+                direct.prepare_local("h", force=True)
+            self.assertEqual(e.exception.status_code, 409)
+
     def test_submit(self):
         data = dict(house_id="h", analysis_request_id="r", new_score=75, confidence="mittel",
                     analysis_date="2026-12-10T10:00:00+00:00", summary="Test", recommendation="Prüfen")

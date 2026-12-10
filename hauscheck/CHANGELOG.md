@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.8
+
+- Explizite Neuanalyse erzeugt auch bei unverändertem Inhalt eine neue Auftrags-ID; bisherige Bewertung bleibt bis zum Rückimport sichtbar.
+- Authentifizierter API-Neustart per prepare?force=true und Sammelauftrag requeue (bis zu fünf Hausakten).
+- Manuelle Wiederholungs-Schaltfläche verwendet im Direktmodus den erzwungenen lokalen Export.
+
+
 ## 0.17.7
 
 - Token-geschützte direkte HA-MCP-Analyse: offene Aufträge, Manifest, paginierte Text-/Dateiblöcke, kompakte JPEG-Vorschau und Ergebnisimport.

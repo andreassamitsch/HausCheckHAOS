@@ -110,12 +110,17 @@ def pending(offset: int = 0, limit: int = 20) -> dict[str, Any]:
 def prepare_local(house_id: str, force: bool = False) -> dict[str, Any]:
     """Use the final, existing PDF/image exporter and request-id guard."""
     _house(house_id)
+    before = load_latest_request(house_id) or {}
     if force:
+        # Explicit requests must never silently reuse the existing analysis.
+        from app.analysis_request_guard import create_analysis_zip_with_request
         with force_new_analysis_request():
-            package.create_analysis_zip(house_id)
+            create_analysis_zip_with_request(house_id)
     else:
         package.create_analysis_zip(house_id)
     request = _latest(house_id)
+    if force and request["analysis_request_id"] == before.get("analysis_request_id"):
+        raise HTTPException(409, "Neuer Analyseauftrag konnte nicht erzeugt werden")
     old = package.load_analysis(house_id) or {}
     if old.get("analysis_request_id") == request["analysis_request_id"]:
         set_pipeline_stage(house_id, "completed", "ok", "Unveränderter Inhalt bereits analysiert.")
@@ -230,8 +235,10 @@ def register_direct_analysis(app: FastAPI) -> None:
         return pending(max(0, offset), max(1, min(30, limit)))
 
     @app.post(PREFIX + "/{house_id}/prepare")
-    async def prepare(request: Request, house_id: str):
+    async def prepare(request: Request, house_id: str, force: bool = False):
         check_api_auth(request)
+        if force:
+            return prepare_local(house_id, force=True)
         # Reuse an existing GitHub request for the pilot, never replace it.
         old = load_latest_request(house_id) or {}
         _house(house_id)
@@ -240,6 +247,21 @@ def register_direct_analysis(app: FastAPI) -> None:
             return old
         # First local request only; never regenerate a running fallback.
         return prepare_local(house_id)
+
+    @app.post(PREFIX + "/requeue")
+    async def requeue(request: Request, data: dict[str, Any]):
+        check_api_auth(request)
+        ids = data.get("house_ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 5 or any(not isinstance(i, str) or not i for i in ids):
+            raise HTTPException(422, "house_ids muss 1 bis 5 Hausakten enthalten")
+        items = []
+        for house_id in dict.fromkeys(ids):
+            try:
+                new = prepare_local(house_id, force=True)
+                items.append({"house_id": house_id, "analysis_request_id": new["analysis_request_id"], "queued": True})
+            except Exception as exc:
+                items.append({"house_id": house_id, "queued": False, "error": str(exc)[:300]})
+        return {"items": items}
 
     @app.get(PREFIX + "/{house_id}/manifest")
     async def manifest(request: Request, house_id: str, request_id: str, offset: int = 0, limit: int = 40):
@@ -261,3 +283,24 @@ def register_direct_analysis(app: FastAPI) -> None:
     async def result(request: Request, house_id: str, request_id: str, snapshot: str, data: dict[str, Any]):
         check_api_auth(request)
         return submit(house_id, request_id, snapshot, data)
+
+
+def register_direct_retry_ui(app: FastAPI) -> None:
+    """Override the final UI retry route, preserving GitHub mode otherwise."""
+    from app.github_auto_export import _load_options, _truthy
+    from fastapi.responses import RedirectResponse
+    path = "/houses/{house_id}/analysis/retry"
+    old = next((route for route in app.router.routes
+                if getattr(route, "path", None) == path and "POST" in (getattr(route, "methods", None) or set())), None)
+    if old is None:
+        return
+    original = old.endpoint
+    app.router.routes[:] = [route for route in app.router.routes if not (
+        getattr(route, "path", None) == path and "POST" in (getattr(route, "methods", None) or set()))]
+
+    @app.post(path)
+    async def retry_direct(house_id: str):
+        if not _truthy(_load_options().get("direct_analysis_enabled"), False):
+            return await original(house_id=house_id)
+        prepare_local(house_id, force=True)
+        return RedirectResponse(f"../{house_id}", status_code=303)
