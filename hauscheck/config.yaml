@@ -1,5 +1,5 @@
 name: "HausCheck Pro"
-version: "0.17.6"
+version: "0.17.7"
 slug: "hauscheck"
 description: "Persönlicher Immobilien-Assistent für Home Assistant"
 url: "https://github.com/andreassamitsch/HausCheckHAOS"
@@ -27,6 +27,7 @@ options:
   data_dir: /share/hauscheck
   display_timezone: "Europe/Vienna"
   api_token: ""
+  direct_analysis_enabled: false
   github_exchange_enabled: true
   github_auto_export_on_import: true
   github_auto_import_results: true
@@ -77,6 +78,7 @@ schema:
   data_dir: str
   display_timezone: str
   api_token: str
+  direct_analysis_enabled: bool
   github_exchange_enabled: bool
   github_auto_export_on_import: bool
   github_auto_import_results: bool

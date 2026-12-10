@@ -218,7 +218,13 @@ async def import_results_from_github_fixed() -> dict[str, Any]:
                 )
                 continue
 
-            analysis_package.save_analysis(house_id, data)
+            current = analysis_package.load_analysis(house_id) or {}
+            # During migration a fallback result may arrive for a request already
+            # completed via HA-MCP. Never overwrite that direct result.
+            if not (current.get("source") == "ha_mcp_direct"
+                    and current.get("analysis_request_id")
+                    and current.get("analysis_request_id") == data.get("analysis_request_id")):
+                analysis_package.save_analysis(house_id, data)
             imported.append({"house_id": house_id, "path": path, "match": match_reason})
 
             if settings.cleanup_after_import:

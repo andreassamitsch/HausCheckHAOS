@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.7
+
+- Token-geschützte direkte HA-MCP-Analyse: offene Aufträge, Manifest, paginierte Text-/Dateiblöcke, kompakte JPEG-Vorschau und Ergebnisimport.
+- Bestehendes Analysepaket einschließlich Exposé-Text, Bildern, Bewertungsformat und eindeutiger Auftragskennung wiederverwendet.
+- Paket-Snapshot und Auftragsprüfung verhindern veraltete Ergebnisimporte; doppelte Rückgabe wird nicht erneut gespeichert.
+- Optionaler lokaler Analyseexport (`direct_analysis_enabled`, standardmäßig aus). GitHub bleibt bis zum verifizierten Umstieg erhalten.
+
+
 ## 0.17.6
 
 - Separater optionaler E-Mail-Alarm für erstmals gefundene passende oder prüfenswerte Immobilieninserate ergänzt

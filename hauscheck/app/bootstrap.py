@@ -179,3 +179,7 @@ register_new_listing_email()
 register_mail_import(app)
 # Stellt manuell importierte E-Mails als lokale Quellen mit öffnbarem Original dar.
 register_mail_import_source_ui()
+
+# Registriert die token-geschützte direkte Analyse erst nach allen Exportpatches.
+from app.direct_analysis import register_direct_analysis
+register_direct_analysis(app)
