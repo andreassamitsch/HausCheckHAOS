@@ -95,19 +95,21 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.3","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.4","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
     return links(lat,lng,heading)
 
 @APP.get("/api/browser/view", dependencies=[Depends(auth)])
-def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=Query(0,ge=-60,le=60),fov:int=Query(80,ge=20,le=110),mode:str=Query("street",pattern="^(street|satellite|coverage)$"),select_x:int|None=Query(None,ge=0,lt=1100),select_y:int|None=Query(None,ge=0,lt=740),render_wait:int=Query(8,ge=0,le=12)):
+def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=Query(0,ge=-60,le=60),fov:int=Query(80,ge=20,le=110),mode:str=Query("street",pattern="^(street|satellite|coverage)$"),select_x:int|None=Query(None,ge=0,lt=1100),select_y:int|None=Query(None,ge=0,lt=740),render_wait:int=Query(8,ge=0,le=12),headed:bool=False,pano:str|None=Query(None,pattern="^[A-Za-z0-9_-]{1,200}$")):
     check_coords(lat,lng)
     from maps_browser import capture
     if (select_x is None)!=(select_y is None) or (select_x is not None and mode!="coverage"):
         raise HTTPException(422,"Both selection coordinates require coverage mode")
-    raw,meta=capture(lat,lng,heading,pitch,fov,mode,select_x,select_y,render_wait)
+    if pano is not None and mode!="street":
+        raise HTTPException(422,"Panorama ID requires street mode")
+    raw,meta=capture(lat,lng,heading,pitch,fov,mode,select_x,select_y,render_wait,headed,pano)
     return remember(read_image(raw),meta)
 
 @APP.get("/api/aerial", dependencies=[Depends(auth)])
