@@ -81,4 +81,16 @@ class TestBrowser(unittest.TestCase):
         self.assertEqual(p["original_width"],1100)
         self.assertLessEqual(len(base64.b64decode(p["data"])),18000)
         self.assertEqual(Image.open(io.BytesIO(base64.b64decode(p["data"]))).size,(p["width"],p["height"]))
+    def test_render_status(self):
+        from maps_browser import blank_viewport, render_status
+        b=io.BytesIO()
+        Image.new("RGB",(1100,740),"black").save(b,"JPEG")
+        raw=b.getvalue()
+        self.assertTrue(blank_viewport(raw))
+        self.assertEqual(render_status(raw,"no_street_view",True),"no_street_view")
+        self.assertEqual(render_status(raw,"street_view_unverified",True),"street_view_blank")
+        b=io.BytesIO()
+        Image.new("RGB",(1100,740),"green").save(b,"JPEG")
+        self.assertFalse(blank_viewport(b.getvalue()))
+        self.assertEqual(render_status(b.getvalue(),"no_street_view",True),"street_view_visible_unverified")
 if __name__=="__main__": unittest.main()
