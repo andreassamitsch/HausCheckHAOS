@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+- Visible Street View coverage control and single interactive map-point selection.
+- Explicit no-imagery status and small authenticated viewport previews.
+- No batch scan or hidden Google coverage API.
+
 ## 0.2.1
 - Reject optional Google cookies via the ordinary consent dialog and persist only the consent choice.
 - Return explicit consent outcome; no cookie acceptance, login or persistent full browser profile.

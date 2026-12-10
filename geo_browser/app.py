@@ -95,17 +95,19 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.1","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.2","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
     return links(lat,lng,heading)
 
 @APP.get("/api/browser/view", dependencies=[Depends(auth)])
-def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=Query(0,ge=-60,le=60),fov:int=Query(80,ge=20,le=110),mode:str=Query("street",pattern="^(street|satellite)$")):
+def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=Query(0,ge=-60,le=60),fov:int=Query(80,ge=20,le=110),mode:str=Query("street",pattern="^(street|satellite|coverage)$"),select_x:int|None=Query(None,ge=0,lt=1100),select_y:int|None=Query(None,ge=0,lt=740)):
     check_coords(lat,lng)
     from maps_browser import capture
-    raw,meta=capture(lat,lng,heading,pitch,fov,mode)
+    if (select_x is None)!=(select_y is None) or (select_x is not None and mode!="coverage"):
+        raise HTTPException(422,"Both selection coordinates require coverage mode")
+    raw,meta=capture(lat,lng,heading,pitch,fov,mode,select_x,select_y)
     return remember(read_image(raw),meta)
 
 @APP.get("/api/aerial", dependencies=[Depends(auth)])
@@ -186,6 +188,31 @@ def photo(photo_id:str):
     if author:
         attribution=f"KartaView / {str(author)[:100]} | CC BY-SA 4.0"
     return remember(image,{"provider":"KartaView","license":"CC BY-SA 4.0","attribution":attribution,"source":source,"photo_id":photo_id,"lat":rec.get("lat"),"lng":rec.get("lng"),"heading":rec.get("heading"),"shot_date":rec.get("shotDate"),"modified":"resized JPEG"})
+
+@APP.get("/api/preview/{image_id}", dependencies=[Depends(auth)])
+def preview(image_id:str):
+    # Small single-response thumbnail for an interactive browser view.
+    if not re.fullmatch(r"[a-f0-9]{32}",image_id):
+        raise HTTPException(404,"No image")
+    with LOCK:
+        entry=CACHE.get(image_id)
+        if not entry or entry[0]<time.monotonic():
+            CACHE.pop(image_id,None)
+            raise HTTPException(404,"Image expired")
+        raw=entry[1]
+    im=read_image(raw)
+    original=im.size
+    im.thumbnail((720,480))
+    for quality in (65,50,35,25):
+        buf=io.BytesIO()
+        im.save(buf,"JPEG",quality=quality,optimize=True)
+        if len(buf.getvalue())<=18000:
+            break
+    while len(buf.getvalue())>18000:
+        im.thumbnail((max(1,int(im.width*0.8)),max(1,int(im.height*0.8))))
+        buf=io.BytesIO()
+        im.save(buf,"JPEG",quality=30,optimize=True)
+    return {"data":base64.b64encode(buf.getvalue()).decode(),"width":im.width,"height":im.height,"original_width":original[0],"original_height":original[1],"mime_type":"image/jpeg"}
 
 @APP.get("/api/image/{image_id}", dependencies=[Depends(auth)])
 def image_chunk(image_id:str,offset:int=Query(0,ge=0)):
