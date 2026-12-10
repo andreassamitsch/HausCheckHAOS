@@ -1,0 +1,26 @@
+# HausCheck Geo Browser
+
+Separate, ingress-only Home Assistant app. Set a random API token in the configuration.
+No host network, no host port, no Home Assistant API access and no mounted shares.
+
+Google Maps / Street View: normal official links without API key, opened in the user's browser.
+No Google panorama screenshots, scraping or AI image extraction; see Google's Geo Guidelines:
+https://about.google/brand-resource-center/products-and-services/geo-guidelines/
+
+Automated image sources: basemap.at OGD CC BY 4.0 (aerial and road map), KartaView
+public processed photos CC BY-SA 4.0. Attribution and source included. No persistent image storage.
+
+## HA-MCP
+
+App slug depends on repository prefix, normally 01c80471_geo_browser.
+All /api routes require Authorization: Bearer <configured token>. Never log it.
+
+- GET /api/health
+- GET /api/links?lat=46.6953076&lng=15.2798332
+- GET /api/aerial?lat=46.6953076&lng=15.2798332&zoom=18&layer=orthofoto
+- GET /api/aerial?lat=...&lng=...&zoom=18&layer=map
+- GET /api/street/nearby?lat=...&lng=...&radius=250
+- GET /api/street/photo/{photo_id}
+- GET /api/image/{image_id}?offset=0 ; concatenate Base64 data until next_offset null (12k bytes aligned).
+  Pass result as a JPEG to the model; do not dump Base64 as text. IDs expire after 10 minutes.
+  Provider failure or missing coverage is not evidence that a site is quiet.
