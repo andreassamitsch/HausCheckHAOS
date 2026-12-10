@@ -26,7 +26,7 @@ def maps_url(lat,lng,heading,pitch,fov,mode):
     if mode=="street":
         params={"api":1,"map_action":"pano","viewpoint":center,"heading":heading,"pitch":pitch,"fov":fov}
     else:
-        params={"api":1,"map_action":"map","center":center,"zoom":19,"basemap":"satellite"}
+        params={"api":1,"map_action":"map","center":center,"zoom":19,"basemap":"roadmap" if mode=="coverage" else "satellite"}
     return "https://www.google.com/maps/@?"+urlencode(params)
 
 CONSENT_FILE=Path("/data/geo_browser/consent.json")
@@ -76,7 +76,43 @@ def reject_optional(page,context):
         return "dialog_remaining",False
     return "rejected_optional",save_consent(context.cookies())
 
-def capture(lat,lng,heading,pitch,fov,mode):
+NO_IMAGES=re.compile(r"Hierzu gibt es keine Street View-Bilder|keine Street.View.Bilder|No Street View imagery|No Street View images",re.I)
+PEGMAN=re.compile(r"Street View.Bilder ansehen|Street View.Bilder durchsuchen|Street View.Bilder erkunden|Browse Street View images|Explore Street View|^Street View$",re.I)
+LAYERS=re.compile(r"^Ebenen$|^Layers$|^Kartenebenen$",re.I)
+MORE=re.compile(r"^Mehr$|^More$",re.I)
+def click_visible(page,pattern,timeout=3000):
+    try:
+        page.get_by_role("button",name=pattern).first.click(timeout=timeout)
+        return True
+    except BrowserTimeout:
+        return False
+
+def enable_coverage(page):
+    # Use only visible Maps controls, not hidden coverage/tile endpoints.
+    if click_visible(page,PEGMAN):
+        return True
+    if click_visible(page,LAYERS):
+        click_visible(page,MORE,1500)
+        if click_visible(page,PEGMAN):
+            return True
+    return False
+
+def view_status(page,mode,coverage=False,selected=False):
+    if consent_host(page.url):
+        return "consent_required"
+    try:
+        if page.get_by_text(NO_IMAGES).first.is_visible():
+            return "no_street_view"
+    except BrowserTimeout:
+        pass
+    if mode=="coverage" and not selected:
+        return "coverage_control_clicked" if coverage else "coverage_control_unavailable"
+    if mode=="street" or selected:
+        # Never infer imagery availability from a URL or black viewport.
+        return "street_view_unverified"
+    return "map_view"
+
+def capture(lat,lng,heading,pitch,fov,mode,select_x=None,select_y=None):
     if not GATE.acquire(blocking=False):
         raise HTTPException(429,"Browser already in use")
     try:
@@ -97,13 +133,22 @@ def capture(lat,lng,heading,pitch,fov,mode):
                 page.wait_for_timeout(2500)
                 choice,saved=reject_optional(page,context)
                 page.wait_for_timeout(3500)
+                coverage=False
+                selected=False
+                if mode=="coverage" and not consent_host(page.url):
+                    coverage=enable_coverage(page)
+                    page.wait_for_timeout(2000)
+                    if coverage and select_x is not None and select_y is not None:
+                        page.mouse.click(select_x,select_y)
+                        page.wait_for_timeout(3500)
+                        selected=True
                 final=page.url
                 if not allowed(final):
                     raise HTTPException(502,"Unexpected browser navigation")
                 consent=consent_host(final)
                 # Full visible viewport, including provider credits and controls.
                 raw=page.screenshot(type="jpeg",quality=78,timeout=10000)
-                return raw, {"provider":"Google Maps","view_mode":mode,"source":url,"browser_url":final,"browser_title":page.title()[:200],"consent_required":consent,"consent_action":choice,"consent_saved":saved,"consent_restored":bool(stored),"requested_lat":lat,"requested_lng":lng,"heading":heading,"pitch":pitch,"fov":fov,"status":"viewport_only","note":"Actual panorama coverage and camera position not verified; screenshot may show consent or a map. On-demand browser display only."}
+                return raw, {"provider":"Google Maps","view_mode":mode,"source":url,"browser_url":final,"browser_title":page.title()[:200],"consent_required":consent,"consent_action":choice,"consent_saved":saved,"consent_restored":bool(stored),"requested_lat":lat,"requested_lng":lng,"heading":heading,"pitch":pitch,"fov":fov,"status":view_status(page,mode,coverage,selected),"coverage_control_clicked":coverage,"map_point_selected":selected,"note":"Visible Google Maps interface only; verify coverage and actual panorama from the viewport. No automated coverage extraction."}
             finally:
                 browser.close()
     except HTTPException:

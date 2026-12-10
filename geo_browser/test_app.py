@@ -61,4 +61,24 @@ class TestBrowser(unittest.TestCase):
         self.assertTrue(consent_host("https://consent.google.com/m"))
         self.assertFalse(consent_host("https://www.google.com/maps/"))
         self.assertFalse(consent_host("https://consent.google.com.evil.example/m"))
+    def test_coverage_url(self):
+        from maps_browser import maps_url
+        self.assertIn("basemap=roadmap",maps_url(46.695,15.28,0,0,80,"coverage"))
+    def test_coverage_status(self):
+        from unittest.mock import MagicMock
+        from maps_browser import view_status
+        page=MagicMock()
+        page.url="https://www.google.com/maps/"
+        page.get_by_text.return_value.first.is_visible.return_value=True
+        self.assertEqual(view_status(page,"street"),"no_street_view")
+        page.get_by_text.return_value.first.is_visible.return_value=False
+        self.assertEqual(view_status(page,"coverage",True),"coverage_control_clicked")
+        self.assertEqual(view_status(page,"coverage",False),"coverage_control_unavailable")
+        self.assertEqual(view_status(page,"coverage",True,True),"street_view_unverified")
+    def test_preview(self):
+        info=app.remember(Image.new("RGB",(1100,740),"green"),{})
+        p=app.preview(info["image_id"])
+        self.assertEqual(p["original_width"],1100)
+        self.assertLessEqual(len(base64.b64decode(p["data"])),18000)
+        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(p["data"]))).size,(p["width"],p["height"]))
 if __name__=="__main__": unittest.main()
