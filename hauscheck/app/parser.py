@@ -139,6 +139,31 @@ def image_patterns(willhaben_gallery_only: bool = False) -> list[str]:
     ]
 
 
+def collapse_willhaben_photo_variants(urls: list[str]) -> list[str]:
+    """Register one media asset per distinct listing photo, not three resolutions.
+
+    Willhaben often exposes _thumb.jpg, _hoved.jpg and the full .jpg for the
+    same photo ID in a single HTML page. Prefer full resolution, then hoved,
+    then thumb. Preserve the order of the first occurrence of each photo.
+    Only exact cache directory and image ID matches are collapsed.
+    """
+    chosen: dict[str, tuple[int, str]] = {}
+    for url in urls:
+        parts = urlsplit(url)
+        filename = parts.path.rsplit("/", 1)[-1]
+        stem = filename.rsplit(".", 1)[0].lower()
+        if parts.hostname != "cache.willhaben.at" or not parts.path.startswith("/mmo/"):
+            key = url
+            priority = 0
+        else:
+            base = re.sub(r"_(?:thumb|hoved)$", "", stem)
+            key = parts.netloc.lower() + parts.path.rsplit("/", 1)[0] + "/" + base
+            priority = 2 if not stem.endswith(("_thumb", "_hoved")) else (1 if stem.endswith("_hoved") else 0)
+        if key not in chosen or priority > chosen[key][0]:
+            chosen[key] = (priority, url)
+    return [item[1] for item in chosen.values()]
+
+
 def extract_image_urls_ordered(raw_html: str, *, willhaben_gallery_only: bool = False) -> list[str]:
     urls: list[str] = []
     seen: set[str] = set()
@@ -348,6 +373,7 @@ def parse_willhaben(url: str, raw_html: str) -> ParsedListing:
     if not result.image_urls:
         result.image_urls = extract_image_urls(raw_html, willhaben_gallery_only=False)
         result.warnings.append("Keine eindeutigen Willhaben-Galerie-URLs erkannt; generische Bildsuche verwendet")
+    result.image_urls = collapse_willhaben_photo_variants(result.image_urls)
 
     result.pdf_urls = extract_pdf_urls(raw_html)
     if not result.image_urls:
