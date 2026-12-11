@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.9
+
+- Fehlende Initialisierung der Analyse-Auftragskennung nach der endgültigen ZIP-Exportregistrierung korrigiert.
+- Im Direktmodus bleiben aktive Analysepakete und Snapshots bei neuen Inseratänderungen erhalten; Folgeanalysen werden erst nach erfolgreichem Rückimport vorbereitet.
+- Gleiche unveränderte Analysepakete behalten ihre Auftrags-ID, und mehrfache automatische Exporte können einen laufenden Auftrag nicht stillschweigend ungültig machen.
+- Regressionstests für Paketstabilität, vorgemerkte Aktualisierungen und Rückimport ergänzt.
+
+
 ## 0.17.8
 
 - Explizite Neuanalyse erzeugt auch bei unverändertem Inhalt eine neue Auftrags-ID; bisherige Bewertung bleibt bis zum Rückimport sichtbar.

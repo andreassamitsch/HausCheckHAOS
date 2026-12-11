@@ -4,6 +4,7 @@ from app.main import app
 from app.analysis_automation_guard import register_analysis_automation_guard
 from app.analysis_freshness_ui import register_analysis_freshness_ui
 from app.analysis_package import register_analysis_package
+from app.analysis_request_guard import register_analysis_request_guard
 from app.blank_query_fix import register_blank_query_fix
 from app.candidate_preimport_dedupe import register_candidate_preimport_dedupe
 from app.chatgpt_api import register_chatgpt_api
@@ -157,6 +158,8 @@ register_media_startup_fix(app)
 register_media_quality_v2(app)
 # Der KI-Export verwendet den bereits bereinigten Bestand und startet keinen weiteren Vergleich.
 register_media_cleanup_policy()
+# Keep analysis request IDs and packages stable across automatic refreshes.
+register_analysis_request_guard()
 # Sichtbarer manueller Bereinigungslauf für bereits vorhandene Galerien.
 register_media_cleanup_ui(app)
 # GitHub-DELETE, verwaiste Ergebnisse und wiederholte Auto-Import-Fehler reparieren.

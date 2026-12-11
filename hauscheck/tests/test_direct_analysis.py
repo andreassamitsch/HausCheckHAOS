@@ -74,6 +74,38 @@ class DirectAnalysisTest(unittest.TestCase):
                 direct.prepare_local("h", force=True)
             self.assertEqual(e.exception.status_code, 409)
 
+    def test_active_result_is_still_readable_when_refresh_is_deferred(self):
+        self.request["refresh_after_current"] = True
+        self.assertEqual(direct.get_manifest("h", "r")["snapshot"], self.snapshot)
+
+    def test_automatic_refresh_defers_without_replacing_active_request(self):
+        def new_package(house_id):
+            self.request = {"house_id": house_id, "analysis_request_id": "new",
+                            "content_fingerprint": "changed"}
+        def save_pending(house_id, value):
+            self.request = value
+        with patch.object(direct.package, "create_analysis_zip", side_effect=new_package), \
+             patch.object(direct.package, "load_analysis", return_value=None), \
+             patch.object(direct, "save_latest_request", side_effect=save_pending), \
+             patch.object(direct, "set_pipeline_stage") as stage:
+            result = direct.prepare_local("h")
+        self.assertEqual(result["analysis_request_id"], "r")
+        self.assertTrue(result["refresh_after_current"])
+        self.assertEqual(result["deferred_content_fingerprint"], "changed")
+        self.assertEqual(stage.call_args.args[1], "waiting_analysis")
+
+    def test_deferred_refresh_is_prepared_after_successful_import(self):
+        self.request["refresh_after_current"] = True
+        data = dict(house_id="h", analysis_request_id="r", new_score=75, confidence="mittel",
+                    analysis_date="2026-12-10T10:00:00+00:00", summary="Test", recommendation="Prüfen")
+        with patch.object(direct.package, "load_analysis", return_value=None), \
+             patch.object(direct.package, "save_analysis"), \
+             patch.object(direct, "prepare_local", return_value={"analysis_request_id": "new"}) as prepared:
+            result = direct.submit("h", "r", self.snapshot, data)
+        self.assertTrue(result["saved"])
+        self.assertTrue(result["deferred_requeued"])
+        prepared.assert_called_once_with("h")
+
     def test_submit(self):
         data = dict(house_id="h", analysis_request_id="r", new_score=75, confidence="mittel",
                     analysis_date="2026-12-10T10:00:00+00:00", summary="Test", recommendation="Prüfen")

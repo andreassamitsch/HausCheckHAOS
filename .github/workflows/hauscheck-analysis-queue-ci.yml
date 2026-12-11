@@ -1,0 +1,51 @@
+name: HausCheck Analysis Queue CI
+
+on:
+  push:
+    branches:
+      - "fix/direct-analysis-queue-*"
+  pull_request:
+    paths:
+      - "hauscheck/**"
+      - ".github/workflows/hauscheck-analysis-queue-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: hauscheck
+        run: python -m pip install -r requirements.txt
+      - name: Compile
+        working-directory: hauscheck
+        run: python -m compileall -q app tests
+      - name: Run queue regression tests
+        working-directory: hauscheck
+        env:
+          HAUSCHECK_DATA_DIR: /tmp/hauscheck-analysis-queue-ci
+          HAUSCHECK_GITHUB_EXCHANGE_ENABLED: "false"
+          HAUSCHECK_GMAIL_EXCHANGE_ENABLED: "false"
+        run: |
+          python -m unittest discover -s tests -p "test_direct_analysis.py" -v
+          python -m unittest discover -s tests -p "test_analysis_request_guard.py" -v
+      - name: Verify startup registration
+        working-directory: hauscheck
+        env:
+          HAUSCHECK_DATA_DIR: /tmp/hauscheck-analysis-queue-ci
+          HAUSCHECK_GITHUB_EXCHANGE_ENABLED: "false"
+          HAUSCHECK_GMAIL_EXCHANGE_ENABLED: "false"
+        run: |
+          python - <<'PY'
+          from app import bootstrap, analysis_package, analysis_request_guard
+          assert analysis_package.create_analysis_zip is analysis_request_guard.create_analysis_zip_with_request
+          print("Analysis request guard is active")
+          PY

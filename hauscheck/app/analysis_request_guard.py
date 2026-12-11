@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import uuid
 import zipfile
 from contextlib import contextmanager
@@ -288,15 +289,65 @@ auf diesen Export akzeptieren.
     temporary.replace(target)
 
 
+def _preserve_inflight_package(house_id: str, previous: dict[str, Any]) -> Path | None:
+    """An existing request must remain readable while a refresh is prepared."""
+    request_id = str(previous.get("analysis_request_id") or "")
+    if not request_id or _FORCE_NEW_REQUEST.get():
+        return None
+
+    from app.analysis_package import load_analysis, safe_name
+    from app.storage import get_house
+
+    if str((load_analysis(house_id) or {}).get("analysis_request_id") or "") == request_id:
+        return None
+    house = get_house(house_id) or {}
+    export_dir = project_dir(house_id) / "exports"
+    target = export_dir / f"hauscheck_export_{house_id}_{safe_name(house.get('title'))}.zip"
+    archived = export_dir / f"hauscheck_export_{house_id}_request_{re.sub(r'[^a-zA-Z0-9-]', '', request_id)}.zip"
+
+    if archived.exists():
+        return archived
+
+    for existing in sorted(export_dir.glob("hauscheck_export_*.zip")):
+        try:
+            with zipfile.ZipFile(existing) as archive:
+                metadata = json.loads(archive.read(REQUEST_FILE))
+            if metadata.get("house_id") != house_id or metadata.get("analysis_request_id") != request_id:
+                continue
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            continue
+        if existing == target:
+            # The exporter writes to a fixed filename. Keep the active snapshot
+            # before regenerating it for a possible deferred request.
+            shutil.copy2(existing, archived)
+            return archived
+        return existing
+    return None
+
+
 def create_analysis_zip_with_request(house_id: str) -> Path:
     if _ORIGINAL_CREATE_ZIP is None:
         raise RuntimeError("Analyseexport ist noch nicht registriert")
-    target = _ORIGINAL_CREATE_ZIP(house_id)
-    fingerprint = package_content_fingerprint(target)
-    request = _request_payload(house_id, fingerprint, load_latest_request(house_id))
-    _rewrite_package(target, request)
-    save_latest_request(house_id, request)
-    return target
+    previous = load_latest_request(house_id) or {}
+    preserved = _preserve_inflight_package(house_id, previous)
+    target: Path | None = None
+    try:
+        target = _ORIGINAL_CREATE_ZIP(house_id)
+        fingerprint = package_content_fingerprint(target)
+        request = _request_payload(house_id, fingerprint, previous)
+        if preserved is not None and request.get("reused"):
+            # Never invalidate a client's existing transport snapshot merely
+            # because an automatic refresh exported identical content.
+            shutil.copy2(preserved, target)
+            save_latest_request(house_id, previous)
+            return target
+        _rewrite_package(target, request)
+        save_latest_request(house_id, request)
+        return target
+    except Exception:
+        if preserved is not None and target is not None:
+            shutil.copy2(preserved, target)
+        raise
 
 
 def register_analysis_request_guard() -> None:
