@@ -187,3 +187,7 @@ register_mail_import_source_ui()
 from app.direct_analysis import register_direct_analysis, register_direct_retry_ui
 register_direct_analysis(app)
 register_direct_retry_ui(app)
+
+# Separately authenticated maintenance: audit media and safely reconcile houses.
+from app.maintenance import register_maintenance
+register_maintenance(app)
