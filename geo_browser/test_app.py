@@ -116,4 +116,9 @@ class TestBrowser(unittest.TestCase):
     def test_cadastre_bad_response(self):
         with patch.object(app,"bounded_get",return_value=b'<html>error</html>'):
             with self.assertRaises(HTTPException): app.cadastre_point(47.0,15.0)
+    def test_cadastre_parcel(self):
+        with patch.object(app,"bounded_get",return_value=b'{"properties":{"nutzungen":[{"fl":1000},{"fl":461}]}}') as get:
+            r=app.cadastre_parcel("61112","640/3")
+        self.assertEqual(r["area_from_uses_m2"],1461)
+        self.assertEqual(get.call_args.args[0],"https://kataster.bev.gv.at/api/gst/61112/640/3/")
 if __name__=="__main__": unittest.main()

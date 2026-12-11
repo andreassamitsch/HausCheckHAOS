@@ -43,3 +43,6 @@ An explicitly requested headed=true runs Chromium normally in an isolated Xvfb v
 
 ## 0.2.5: BEV cadastre
 Authenticated GET /api/cadastre/point?lat=47&lng=15 calls the publicly documented BEV location information API (longitude,latitude). GET /api/cadastre/wms?lat=47&lng=15 queries the public DKM_GST WMS for a point. Both have fixed upstream URLs and bounded JSON results. No owner search. Verify source date, parcel identity and official area, and remember that a sale may comprise multiple parcels. No match is not proof of absence. API reference: https://www.bev.gv.at/Services/Geoinformationsdienste/Services/Katasterservice.html
+
+## 0.2.6
+GET /api/cadastre/parcel?kg=61112&gnr=640%2F3 fetches public BEV parcel details by cadastral municipality and parcel identifier. Sum the reported usage areas when complete, and retain source attributes. Does not query ownership. A matching area does not independently confirm a listing's address.
