@@ -38,6 +38,7 @@ jobs:
           python -m unittest discover -s tests -p "test_direct_analysis.py" -v
           python -m unittest discover -s tests -p "test_analysis_request_guard.py" -v
           python -m unittest discover -s tests -p "test_pipeline_analysis_request.py" -v
+          python -m unittest discover -s tests -p "test_maintenance.py" -v
       - name: Verify startup registration
         working-directory: hauscheck
         env:
