@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from PIL import Image, ImageOps
 
 from app import analysis_package as package
-from app.analysis_request_guard import load_latest_request, force_new_analysis_request
+from app.analysis_request_guard import load_latest_request, save_latest_request, force_new_analysis_request
 from app.chatgpt_api import check_api_auth
 from app.pipeline_status import get_pipeline_status, set_pipeline_stage
 from app.storage import get_house, list_houses, project_dir
@@ -59,7 +59,7 @@ def _package_path(house_id: str, request_id: str) -> Path:
 def _current_package(house_id: str, request_id: str) -> Path:
     _house(house_id)
     request = _latest(house_id)
-    if request["analysis_request_id"] != request_id or request.get("refresh_after_current"):
+    if request["analysis_request_id"] != request_id:
         raise HTTPException(409, "Auftrag ist nicht mehr aktuell oder eine neuere Fassung wartet")
     return _package_path(house_id, request_id)
 
@@ -122,7 +122,26 @@ def prepare_local(house_id: str, force: bool = False) -> dict[str, Any]:
     if force and request["analysis_request_id"] == before.get("analysis_request_id"):
         raise HTTPException(409, "Neuer Analyseauftrag konnte nicht erzeugt werden")
     old = package.load_analysis(house_id) or {}
-    if old.get("analysis_request_id") == request["analysis_request_id"]:
+    previous_id = str(before.get("analysis_request_id") or "")
+    current_id = str(request["analysis_request_id"])
+    if not force and previous_id and previous_id != current_id and old.get("analysis_request_id") != previous_id:
+        # A newer source snapshot arrived while the previous job is in flight.
+        # The request guard has preserved that ZIP. Complete it first.
+        try:
+            _package_path(house_id, previous_id)
+        except HTTPException:
+            pass  # The old request has no usable package; proceed with the new one.
+        else:
+            deferred = dict(before)
+            deferred["refresh_after_current"] = True
+            deferred["deferred_content_fingerprint"] = request.get("content_fingerprint")
+            save_latest_request(house_id, deferred)
+            set_pipeline_stage(
+                house_id, "waiting_analysis", "pending",
+                "Aktive Analyse bleibt gültig; neue Änderungen werden nach ihrem Import geprüft.",
+            )
+            return deferred
+    if old.get("analysis_request_id") == current_id:
         set_pipeline_stage(house_id, "completed", "ok", "Unveränderter Inhalt bereits analysiert.")
     else:
         set_pipeline_stage(house_id, "waiting_analysis", "pending", "Lokales Analysepaket für HA-MCP bereit.")
@@ -219,8 +238,17 @@ def submit(house_id: str, request_id: str, snapshot: str, data: dict[str, Any]) 
     _current_package(house_id, request_id)
     data = dict(data, source="ha_mcp_direct", transport_snapshot=snapshot)
     package.save_analysis(house_id, data)
-    return {"house_id": house_id, "analysis_request_id": request_id, "saved": True,
-            "new_score": score}
+    result = {"house_id": house_id, "analysis_request_id": request_id, "saved": True,
+              "new_score": score}
+    latest = load_latest_request(house_id) or {}
+    if latest.get("analysis_request_id") == request_id and latest.get("refresh_after_current"):
+        try:
+            next_request = prepare_local(house_id)
+            result["deferred_requeued"] = next_request.get("analysis_request_id") != request_id
+        except Exception as exc:
+            # The imported result remains valid even when follow-up preparation fails.
+            result["deferred_error"] = str(exc)[:300]
+    return result
 
 
 def register_direct_analysis(app: FastAPI) -> None:
