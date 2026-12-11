@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.6
+- BEV parcel detail lookup with usage-area sum.
+
 ## 0.2.5
 - Authenticated public BEV point and DKM WMS cadastral queries for parcel research.
 

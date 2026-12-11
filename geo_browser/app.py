@@ -95,7 +95,7 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.5","google_mode":"on_demand_browser","providers":["basemap.at","KartaView","BEV Kataster"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.6","google_mode":"on_demand_browser","providers":["basemap.at","KartaView","BEV Kataster"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
@@ -139,6 +139,18 @@ def cadastre_point(lat:float,lng:float):
     check_coords(lat,lng)
     params={"center":f"{lng:.8f},{lat:.8f}"}
     return {"provider":"BEV Katasterservice","source":BEV_POINT+"?"+urlencode(params),"lat":lat,"lng":lng,"data":cadastre_json(BEV_POINT,params),"note":"Public cadastral point data; verify parcel identifiers and official areas. No ownership query."}
+
+@APP.get("/api/cadastre/parcel",dependencies=[Depends(auth)])
+def cadastre_parcel(kg:str=Query(...,pattern=r"^\d{5}$"),gnr:str=Query(...,pattern=r"^\.?\d{1,8}(/\d{1,8})?$")):
+    url=f"https://kataster.bev.gv.at/api/gst/{kg}/{gnr}/"
+    data=cadastre_json(url,None)
+    props=data.get("properties") if isinstance(data,dict) else None
+    if not isinstance(props,dict):
+        raise HTTPException(502,"Unexpected BEV parcel data")
+    uses=props.get("nutzungen",[])
+    areas=[u.get("fl") for u in uses if isinstance(u,dict)] if isinstance(uses,list) else []
+    total=sum(areas) if areas and len(areas)==len(uses) and all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0 for v in areas) else None
+    return {"provider":"BEV Katasterservice","source":url,"kg":kg,"gnr":gnr,"area_from_uses_m2":total,"data":data,"note":"Sum of reported cadastral use areas. Verify against explicit parcel area; sale may include multiple parcels."}
 
 @APP.get("/api/cadastre/wms",dependencies=[Depends(auth)])
 def cadastre_wms(lat:float,lng:float):
