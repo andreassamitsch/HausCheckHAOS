@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.11
+
+- Token-geschützte Wartungs-API zur Diagnose ausstehender Mediendateien samt heruntergeladenen Bildern, URL-Dubletten und Fehlerstatistik.
+- Gezielt doppelte/URL-lose Medienverweise aus der Pending-Liste nehmen und kleine Pakete fehlender Dateien nachladen.
+- Geprüfte doppelte Hausakten können einschließlich Medien, Quellen und Belegen zusammengeführt werden; zuvor werden SQLite-Datenbank und Quelldateien lokal gesichert.
+- Veraltete Angebote können ohne Datenverlust in das wiederherstellbare Ablehnungsarchiv verschoben werden.
+
+
 ## 0.17.10
 
 - Bereits importierte Analyseergebnisse werden anhand der stabilen `analysis_request_id` als erledigt erkannt, selbst wenn ältere Export-Zeitstempel in der Pipeline einen Rückstau vortäuschen.
