@@ -46,3 +46,6 @@ Authenticated GET /api/cadastre/point?lat=47&lng=15 calls the publicly documente
 
 ## 0.2.6
 GET /api/cadastre/parcel?kg=61112&gnr=640%2F3 fetches public BEV parcel details by cadastral municipality and parcel identifier. Sum the reported usage areas when complete, and retain source attributes. Does not query ownership. A matching area does not independently confirm a listing's address.
+
+## 0.2.7: Parcel area search
+GET /api/cadastre/search-area?lat=46.68925&lng=15.24915&area_m2=1461&radius_m=120&step_m=30&tolerance_pct=10&offset=0&limit=8&buildings_only=true. Follow next_offset until null; merge candidates by kg/gnr and sort by absolute difference_m2. An exact match is only a candidate, not address confirmation. Bounded circular grid (25–250 m radius, 15–75 m spacing, maximum 12 points per call), short in-memory parcel-detail cache, error and empty-point reporting. Sampling can miss small or irregular parcels; decrease spacing or shift the center for additional targeted searches. No ownership query, no persistent external records. Sources are the live official BEV point and parcel endpoints.

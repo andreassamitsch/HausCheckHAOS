@@ -95,7 +95,7 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.6","google_mode":"on_demand_browser","providers":["basemap.at","KartaView","BEV Kataster"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.7","google_mode":"on_demand_browser","providers":["basemap.at","KartaView","BEV Kataster"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
@@ -151,6 +151,93 @@ def cadastre_parcel(kg:str=Query(...,pattern=r"^\d{5}$"),gnr:str=Query(...,patte
     areas=[u.get("fl") for u in uses if isinstance(u,dict)] if isinstance(uses,list) else []
     total=sum(areas) if areas and len(areas)==len(uses) and all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0 for v in areas) else None
     return {"provider":"BEV Katasterservice","source":url,"kg":kg,"gnr":gnr,"area_from_uses_m2":total,"data":data,"note":"Sum of reported cadastral use areas. Verify against explicit parcel area; sale may include multiple parcels."}
+
+PARCEL_CACHE: OrderedDict = OrderedDict()
+PARCEL_CACHE_LOCK = Lock()
+
+def area_samples(radius_m, step_m):
+    # Deterministic circular sampling grid; not a complete parcel inventory.
+    n=math.ceil(radius_m/step_m)
+    return sorted(((x*step_m,y*step_m) for x in range(-n,n+1)
+        for y in range(-n,n+1) if math.hypot(x*step_m,y*step_m)<=radius_m),
+        key=lambda p:(math.hypot(*p),p[0],p[1]))
+
+def parcel_summary(kg,gnr):
+    key=(kg,gnr)
+    now=time.monotonic()
+    with PARCEL_CACHE_LOCK:
+        cached=PARCEL_CACHE.get(key)
+        if cached and cached[0]>now:
+            PARCEL_CACHE.move_to_end(key)
+            return cached[1],True
+    r=cadastre_parcel(kg,gnr)
+    uses=r["data"]["properties"].get("nutzungen",[])
+    building=sum(u["fl"] for u in uses if isinstance(u,dict)
+        and str(u.get("ns"))=="41" and isinstance(u.get("fl"),(int,float))
+        and math.isfinite(u["fl"]) and u["fl"]>=0)
+    summary={"kg":kg,"gnr":gnr,"area_m2":r["area_from_uses_m2"],
+        "building_area_m2":building,"source":r["source"]}
+    with PARCEL_CACHE_LOCK:
+        PARCEL_CACHE[key]=(now+900,summary)
+        PARCEL_CACHE.move_to_end(key)
+        while len(PARCEL_CACHE)>512:
+            PARCEL_CACHE.popitem(last=False)
+    return summary,False
+
+@APP.get("/api/cadastre/search-area",dependencies=[Depends(auth)])
+def cadastre_search_area(lat:float,lng:float,area_m2:int=Query(...,ge=20,le=1000000),
+    radius_m:int=Query(120,ge=25,le=250),step_m:int=Query(30,ge=15,le=75),
+    tolerance_pct:float=Query(10,ge=0,le=50),offset:int=Query(0,ge=0),
+    limit:int=Query(8,ge=1,le=12),buildings_only:bool=True):
+    check_coords(lat,lng)
+    samples=area_samples(radius_m,step_m)
+    page=samples[offset:offset+limit]
+    found={}
+    errors=[]
+    empty=0
+    cache_hits=0
+    processed=0
+    started=time.monotonic()
+    for east,north in page:
+        if processed and time.monotonic()-started>15:
+            break
+        processed+=1
+        a=lat+north/111195
+        b=lng+east/(111195*math.cos(math.radians(lat)))
+        try:
+            r=cadastre_point(a,b)
+            features=r["data"].get("features",[])
+            p=features[0]["properties"].get("gst") if features else None
+            if not isinstance(p,dict) or not p.get("gnr"):
+                empty+=1
+                continue
+            kg=str(p.get("kgez",""))
+            gnr=str(p["gnr"])
+            if not re.fullmatch(r"\d{5}",kg) or not re.fullmatch(r"\.?\d{1,8}(/\d{1,8})?",gnr):
+                raise ValueError("Invalid parcel identifier")
+            key=(kg,gnr)
+            if key in found:
+                continue
+            summary,hit=parcel_summary(kg,gnr)
+            cache_hits+=int(hit)
+            if summary["area_m2"] is None:
+                raise ValueError("Parcel area unavailable")
+            delta=summary["area_m2"]-area_m2
+            found[key]=dict(summary,sample_lat=a,sample_lng=b,
+                distance_m=round(math.hypot(east,north),1),difference_m2=delta,
+                difference_pct=round(100*delta/area_m2,2),exact_match=delta==0,
+                within_tolerance=abs(delta)<=area_m2*tolerance_pct/100)
+        except (HTTPException,ValueError,TypeError,KeyError,AttributeError) as e:
+            errors.append({"sample_lat":a,"sample_lng":b,"reason":str(e.detail)[:120] if isinstance(e,HTTPException) else type(e).__name__})
+    ranked=sorted((r for r in found.values() if not buildings_only or r["building_area_m2"]>0),
+        key=lambda r:(abs(r["difference_m2"]),r["distance_m"],r["gnr"]))
+    next_offset=offset+processed
+    return {"provider":"BEV Katasterservice","target_area_m2":area_m2,"radius_m":radius_m,
+        "step_m":step_m,"tolerance_pct":tolerance_pct,"total_sample_points":len(samples),
+        "processed_sample_points":processed,"next_offset":next_offset if next_offset<len(samples) else None,
+        "unique_parcels_on_page":len(found),"cache_hits":cache_hits,"empty_points":empty,
+        "candidates":ranked,"errors":errors,"buildings_only":buildings_only,
+        "note":"Sampled points, not exhaustive. Merge pages by kg/gnr and rank by absolute area difference. Sample coordinates are not addresses. Area is sum of cadastral uses; listing may include multiple parcels."}
 
 @APP.get("/api/cadastre/wms",dependencies=[Depends(auth)])
 def cadastre_wms(lat:float,lng:float):

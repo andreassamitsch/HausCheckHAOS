@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.7
+- Bounded radius-based cadastral area candidate search with ranking, pagination and parcel detail caching.
+
 ## 0.2.6
 - BEV parcel detail lookup with usage-area sum.
 
