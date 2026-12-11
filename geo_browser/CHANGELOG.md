@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.5
+- Authenticated public BEV point and DKM WMS cadastral queries for parcel research.
+
 ## 0.2.4
 - Optional headed Chromium compatibility mode with isolated virtual display.
 - Documented panorama ID URL parameter and explicit provider error classification.

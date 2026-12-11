@@ -40,3 +40,6 @@ The on-demand browser waits an additional bounded 8 seconds for a blank street v
 
 ## 0.2.4: Browser compatibility diagnostic
 An explicitly requested headed=true runs Chromium normally in an isolated Xvfb virtual display, with unchanged sandbox and domain policy. No automatic retry across browser modes, no spoofed browser identity or proxy. Optional pano=<ID from visible Maps UI> uses the documented Maps URL parameter, in street mode only. Blank results accompanied by provider HTTP 401/403 or 5xx are flagged as provider_access_denied or provider_error, not as missing coverage. A provider refusal is not automatically retried. The browser link can be opened manually; no alternate tile endpoint is used.
+
+## 0.2.5: BEV cadastre
+Authenticated GET /api/cadastre/point?lat=47&lng=15 calls the publicly documented BEV location information API (longitude,latitude). GET /api/cadastre/wms?lat=47&lng=15 queries the public DKM_GST WMS for a point. Both have fixed upstream URLs and bounded JSON results. No owner search. Verify source date, parcel identity and official area, and remember that a sale may comprise multiple parcels. No match is not proof of absence. API reference: https://www.bev.gv.at/Services/Geoinformationsdienste/Services/Katasterservice.html

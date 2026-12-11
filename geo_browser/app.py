@@ -95,7 +95,7 @@ def read_image(raw):
 
 @APP.get("/api/health", dependencies=[Depends(auth)])
 def health():
-    return {"ok":True,"version":"0.2.4","google_mode":"on_demand_browser","providers":["basemap.at","KartaView"],"chunk_bytes":CHUNK}
+    return {"ok":True,"version":"0.2.5","google_mode":"on_demand_browser","providers":["basemap.at","KartaView","BEV Kataster"],"chunk_bytes":CHUNK}
 
 @APP.get("/api/links", dependencies=[Depends(auth)])
 def get_links(lat:float, lng:float, heading:int=Query(0, ge=0, le=359)):
@@ -111,6 +111,40 @@ def browser_view(lat:float,lng:float,heading:int=Query(0,ge=0,le=359),pitch:int=
         raise HTTPException(422,"Panorama ID requires street mode")
     raw,meta=capture(lat,lng,heading,pitch,fov,mode,select_x,select_y,render_wait,headed,pano)
     return remember(read_image(raw),meta)
+
+BEV_POINT = "https://kataster.bev.gv.at/api/getLocationInformation"
+BEV_WMS = "https://data.bev.gv.at/geoserver/BEVdataKAT/wms"
+
+def cadastre_json(url, params):
+    try:
+        data=json.loads(bounded_get(url,params,limit=800000))
+        if not isinstance(data,(dict,list)):
+            raise ValueError("Invalid response")
+        # Never request ownership data. Avoid returning any unexpected personal fields.
+        def clean(v):
+            if isinstance(v,dict):
+                return {k:clean(x) for k,x in v.items() if not re.search(r"eigent[uü]|owner|person|geburtsdatum",k,re.I)}
+            if isinstance(v,list):
+                return [clean(x) for x in v]
+            return v
+        data=clean(data)
+        if len(json.dumps(data,ensure_ascii=False).encode())>30000:
+            raise HTTPException(502,"Cadastre response too large")
+        return data
+    except (ValueError,TypeError):
+        raise HTTPException(502,"BEV returned no valid JSON")
+
+@APP.get("/api/cadastre/point",dependencies=[Depends(auth)])
+def cadastre_point(lat:float,lng:float):
+    check_coords(lat,lng)
+    params={"center":f"{lng:.8f},{lat:.8f}"}
+    return {"provider":"BEV Katasterservice","source":BEV_POINT+"?"+urlencode(params),"lat":lat,"lng":lng,"data":cadastre_json(BEV_POINT,params),"note":"Public cadastral point data; verify parcel identifiers and official areas. No ownership query."}
+
+@APP.get("/api/cadastre/wms",dependencies=[Depends(auth)])
+def cadastre_wms(lat:float,lng:float):
+    check_coords(lat,lng)
+    params={"service":"WMS","request":"GetFeatureInfo","version":"1.1.1","layers":"DKM_GST","query_layers":"DKM_GST","styles":"","bbox":f"{lng-.0002:.8f},{lat-.0002:.8f},{lng+.0002:.8f},{lat+.0002:.8f}","srs":"EPSG:4326","width":101,"height":101,"x":50,"y":50,"info_format":"application/json","format":"image/png","feature_count":5}
+    return {"provider":"BEV DKM WMS","source":BEV_WMS+"?"+urlencode(params),"lat":lat,"lng":lng,"data":cadastre_json(BEV_WMS,params),"note":"Cadastral map snapshot; not necessarily current or authoritative area."}
 
 @APP.get("/api/aerial", dependencies=[Depends(auth)])
 def aerial(lat:float, lng:float, zoom:int=Query(18,ge=15,le=19), layer:str=Query("orthofoto", pattern="^(orthofoto|map)$")):
