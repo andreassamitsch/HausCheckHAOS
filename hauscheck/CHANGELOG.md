@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.13
+
+- Behebt die Ursache neuer Willhaben-Medienrückstaus direkt beim Parsen: pro Fotoschlüssel wird nur ein Datensatz erzeugt, Originalauflösung bevorzugt und Vorschau nur ersatzweise verwendet.
+- Unterschiedliche Bild-IDs und unterschiedliche Inseratsquellen bleiben eigenständige Bilder; Reihenfolge der Galerie bleibt erhalten.
+- Ergänzt Regressionstests für die Varianten- und Identitätsprüfung.
+
+
 ## 0.17.12
 
 - Korrigiert Medien-Importstau: Willhaben `_thumb`, `_hoved` und Originalbild werden als drei Größen desselben Fotos erkannt; der Reparaturlauf lädt bevorzugt nur das vollständige Foto mit Fallback auf Vorschau und markiert ungenutzte Duplikate als übersprungen.
