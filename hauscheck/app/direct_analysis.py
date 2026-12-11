@@ -91,6 +91,11 @@ def pending(offset: int = 0, limit: int = 20) -> dict[str, Any]:
     for house in list_houses():
         if house.get("status") in INACTIVE:
             continue
+        # Keep sold house files intact, but do not spend a new expensive
+        # purchase analysis on a listing explicitly renamed as sold.
+        title = str(house.get("title") or "").strip().rstrip("!").strip().casefold()
+        if title in {"erfolgreich verkauft", "bereits verkauft", "verkauft"}:
+            continue
         house_id = str(house["id"])
         status = get_pipeline_status(house_id)
         if status.get("analysis_current"):

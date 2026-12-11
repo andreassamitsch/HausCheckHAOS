@@ -175,10 +175,12 @@ def _analysis_metadata(house_id: str) -> dict[str, Any]:
         return {"exists": False, "analysis_date": None, "file_updated_at": None}
 
     analysis_date: object = None
+    analysis_request_id: object = None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(payload, dict):
             analysis_date = payload.get("analysis_date")
+            analysis_request_id = payload.get("analysis_request_id")
     except Exception:
         analysis_date = None
 
@@ -189,13 +191,23 @@ def _analysis_metadata(house_id: str) -> dict[str, Any]:
     return {
         "exists": True,
         "analysis_date": analysis_date,
+        "analysis_request_id": analysis_request_id,
         "file_updated_at": file_updated_at,
     }
 
 
-def _analysis_is_current(status: dict[str, Any], metadata: dict[str, Any]) -> bool:
+def _analysis_is_current(status: dict[str, Any], metadata: dict[str, Any], request: dict[str, Any] | None = None) -> bool:
     if not metadata.get("exists"):
         return False
+
+    # Modern results carry an immutable request ID. Identity is stronger than
+    # historical timestamps, which may have changed during a later export of
+    # semantically identical data. This prevents already-imported results from
+    # being re-queued forever after an idempotent export.
+    current_request_id = str((request or {}).get("analysis_request_id") or "")
+    imported_request_id = str(metadata.get("analysis_request_id") or "")
+    if current_request_id and imported_request_id == current_request_id:
+        return not bool((request or {}).get("refresh_after_current"))
 
     stage = str(status.get("stage") or "created")
     exported_at = _parse_datetime(status.get("exported_at"))
@@ -240,7 +252,9 @@ def get_pipeline_status(house_id: str) -> dict[str, Any]:
     with connect() as con:
         row = con.execute("SELECT * FROM house_pipeline_status WHERE house_id = ?", (house_id,)).fetchone()
     status = row_to_dict(row) or {}
-    analysis_current = _analysis_is_current(status, metadata)
+    from app.analysis_request_guard import load_latest_request
+    request = load_latest_request(house_id) or {}
+    analysis_current = _analysis_is_current(status, metadata, request)
 
     # Bestehende Hausakten ohne Ereignishistorie werden nur dann aus dem realen
     # Datenstand als abgeschlossen eingeordnet, wenn kein neuer Export aussteht.
@@ -252,7 +266,7 @@ def get_pipeline_status(house_id: str) -> dict[str, Any]:
             "ChatGPT-Analyse wurde importiert.",
             add_event=False,
         )
-        analysis_current = _analysis_is_current(status, metadata)
+        analysis_current = _analysis_is_current(status, metadata, request)
     elif sources and not status.get("listing_imported_at"):
         timestamp = now_iso()
         with connect() as con:

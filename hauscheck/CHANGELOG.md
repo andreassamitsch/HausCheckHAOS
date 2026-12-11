@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.10
+
+- Bereits importierte Analyseergebnisse werden anhand der stabilen `analysis_request_id` als erledigt erkannt, selbst wenn ältere Export-Zeitstempel in der Pipeline einen Rückstau vortäuschen.
+- Echte Folgeaufträge bei neuen Quellen/Snapshots bleiben offen; keine falsche Erledigt-Markierung bei abweichender ID oder `refresh_after_current`.
+- Eindeutig als `Erfolgreich Verkauft!` gekennzeichnete Angebote erscheinen nicht länger in der Analyse-Warteschlange; Hausakten und gespeicherte Analysen werden nicht gelöscht.
+- Regressionstests für Auftrags-ID, vorgemerkte Aktualisierungen und Verkaufsstatus.
+
+
 ## 0.17.9
 
 - Fehlende Initialisierung der Analyse-Auftragskennung nach der endgültigen ZIP-Exportregistrierung korrigiert.
