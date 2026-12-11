@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from app.parser import collapse_willhaben_photo_variants, parse_willhaben_listing
+from app.parser import collapse_willhaben_photo_variants
 
 
 class WillhabenPhotoVariantTests(unittest.TestCase):
