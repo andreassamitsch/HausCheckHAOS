@@ -7,20 +7,23 @@ before invoking the existing, source-aware house_merge implementation.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+import httpx
 
 from fastapi import FastAPI, HTTPException, Request
 
 from app.chatgpt_api import check_api_auth
 from app.storage import (
     DATA_DIR, PROJECTS_DIR, connect, get_house, list_houses, list_media,
-    list_sources, now_iso, update_media,
+    list_sources, now_iso, update_media, find_media_by_hash, project_dir,
 )
 
 
@@ -34,6 +37,36 @@ def _must_exist(house_id: str) -> dict[str, Any]:
     return house
 
 
+def image_family_key(url: str) -> str:
+    """Identify thumbnail, preview and full-size variants of the same portal photo.
+
+    The exact numerical photo identifier AND directory must match. This does
+    not coalesce merely similar rooms or different listing/source IDs.
+    """
+    parsed = urlsplit(str(url or "").strip())
+    if parsed.hostname != "cache.willhaben.at":
+        return str(url or "").strip()
+    path = parsed.path
+    stem = Path(path).stem
+    stem = re.sub(r"_(?:thumb|hoved)$", "", stem, flags=re.IGNORECASE)
+    return f"{parsed.hostname}{str(Path(path).parent)}/{stem}"
+
+
+def _variant_priority(url: str) -> int:
+    stem = Path(urlsplit(str(url or "")).path).stem.lower()
+    if stem.endswith("_thumb"):
+        return 2
+    if stem.endswith("_hoved"):
+        return 1
+    return 0
+
+
+def _normalized_title(value: object) -> str:
+    title = str(value or "").strip().casefold().strip('"“”')
+    title = re.sub(r",\s*[\d.,]+\s*m²\s*,\s*€.*$", "", title)
+    return title.strip().strip('"“”')
+
+
 def media_audit(house_id: str) -> dict[str, Any]:
     house = _must_exist(house_id)
     items = list_media(house_id)
@@ -43,8 +76,9 @@ def media_audit(house_id: str) -> dict[str, Any]:
                        if x.get("download_status") == "downloaded"}
     pending = [x for x in items if x.get("download_status") == "pending"]
     failed = [x for x in items if x.get("download_status") == "failed"]
+    downloaded_family_keys = {image_family_key(x) for x in downloaded_urls}
     duplicate_pending = sum(bool(x.get("original_url")) and
-                            str(x.get("original_url")).strip() in downloaded_urls
+                            image_family_key(str(x.get("original_url"))) in downloaded_family_keys
                             for x in pending)
     missing_url_pending = sum(not x.get("original_url") for x in pending)
     failure_codes = Counter(str(x.get("download_error") or "")[:120] for x in failed)
@@ -77,7 +111,7 @@ def cleanup_redundant_pending(house_id: str) -> dict[str, int]:
     """
     _must_exist(house_id)
     items = list_media(house_id)
-    good_urls = {str(x.get("original_url") or "").strip() for x in items
+    good_urls = {image_family_key(str(x.get("original_url") or "")) for x in items
                  if x.get("download_status") == "downloaded" and x.get("local_path")}
     skipped = no_url = 0
     for item in items:
@@ -88,7 +122,7 @@ def cleanup_redundant_pending(house_id: str) -> dict[str, int]:
             update_media(item["id"], {"download_status": "skipped",
                          "download_error": "Keine originale Medien-URL hinterlegt."})
             no_url += 1
-        elif url in good_urls:
+        elif image_family_key(url) in good_urls:
             update_media(item["id"], {"download_status": "skipped",
                          "download_error": "Bereits erfolgreich über identische Medien-URL geladen."})
             skipped += 1
@@ -145,10 +179,7 @@ def _match_report(target: dict[str, Any], source: dict[str, Any],
     facts = ["living_area_m2", "plot_area_m2", "price_eur"]
     same = {k: target.get(k) == source.get(k) and target.get(k) is not None
             for k in facts}
-    exact_title = (
-        str(target.get("title") or "").strip().lower() ==
-        str(source.get("title") or "").strip().lower()
-    )
+    exact_title = _normalized_title(target.get("title")) == _normalized_title(source.get("title"))
     return {"title_equal": exact_title, "same_fields": same,
             "shared_image_hashes": shared_image_hashes}
 
@@ -227,6 +258,100 @@ def archive_stale(house_id: str, reason: str) -> dict[str, Any]:
             "restore_route": f"/houses/{house_id}/restore"}
 
 
+
+async def repair_pending_variant_groups(house_id: str, limit: int = 20) -> dict[str, Any]:
+    """Download one useful copy of each outstanding Willhaben photo.
+
+    Historically each photo was inserted three times (_thumb/_hoved/full).
+    Work on *photo families*, not rows. Prefer original, then preview, then
+    thumbnail on a genuine HTTP or image-format failure. Bounded by groups.
+    """
+    from app.main import USER_AGENT, safe_filename_from_url, image_meta, is_too_small_for_gallery
+    _must_exist(house_id)
+    all_items = list_media(house_id)
+    downloaded_families = {
+        image_family_key(str(x.get("original_url") or "")) for x in all_items
+        if x.get("download_status") == "downloaded" and x.get("local_path")
+    }
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for x in all_items:
+        if x.get("download_status") != "pending" or x.get("kind") != "image":
+            continue
+        url = str(x.get("original_url") or "").strip()
+        if urlsplit(url).hostname == "cache.willhaben.at":
+            groups[image_family_key(url)].append(x)
+    limits = max(1, min(int(limit), 30))
+    attempted = downloaded = reused = failed = variants_skipped = 0
+    target_dir = project_dir(house_id) / "images"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    async with httpx.AsyncClient(
+        timeout=20, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        for family, group in list(groups.items())[:limits]:
+            if family in downloaded_families:
+                for x in group:
+                    update_media(x["id"], {"download_status": "skipped",
+                        "download_error": "Identische Fotofamilie bereits lokal vorhanden."})
+                    variants_skipped += 1
+                continue
+            success = False
+            sorted_group = sorted(group, key=lambda x: _variant_priority(x.get("original_url")))
+            for x in sorted_group:
+                url = str(x["original_url"])
+                attempted += 1
+                try:
+                    response = await client.get(url)
+                    response.raise_for_status()
+                    content = response.content
+                    if len(content) > 16000000:
+                        raise ValueError("Bilddatei über 16 MB")
+                    meta = image_meta(content)
+                    if not meta.get("width") or not meta.get("height"):
+                        raise ValueError("Kein lesbares Bild")
+                    if is_too_small_for_gallery(meta.get("width"), meta.get("height")):
+                        update_media(x["id"], {**meta, "download_status": "skipped",
+                            "download_error": "Vorschau zu klein für Analyse."})
+                        continue
+                    duplicate = find_media_by_hash(house_id, "image", str(meta["content_hash"]))
+                    if duplicate:
+                        update_media(x["id"], {**meta, "download_status": "skipped",
+                            "download_error": "Bild bereits lokal über anderen Eintrag vorhanden."})
+                        reused += 1
+                    else:
+                        dest = target_dir / (x["id"] + "_" + safe_filename_from_url(url, "image.jpg"))
+                        dest.write_bytes(content)
+                        update_media(x["id"], {**meta,
+                            "local_path": str(dest),
+                            "mime_type": response.headers.get("content-type", "image/jpeg"),
+                            "download_status": "downloaded", "download_error": None})
+                        downloaded += 1
+                    success = True
+                    downloaded_families.add(family)
+                    break
+                except (httpx.HTTPError, OSError, ValueError) as exc:
+                    update_media(x["id"], {"download_status": "failed",
+                        "download_error": str(exc)[:400]})
+                    failed += 1
+            if success:
+                for x in sorted_group:
+                    if x["id"] == sorted_group[0]["id"] and len(sorted_group) == 1:
+                        continue
+                    # Keep downloaded and failed rows as recorded; only untouched
+                    # pending alternatives can safely be marked redundant.
+                    current = next((i for i in list_media(house_id) if i["id"] == x["id"]), {})
+                    if current.get("download_status") == "pending":
+                        update_media(x["id"], {"download_status": "skipped",
+                            "download_error": "Andere Auflösung derselben Fotofamilie vorhanden."})
+                        variants_skipped += 1
+    return {
+        "house_id": house_id, "photo_families_processed": min(len(groups), limits),
+        "download_attempts": attempted, "images_downloaded": downloaded,
+        "already_present": reused, "failed_attempts": failed,
+        "variants_skipped": variants_skipped,
+        "after": media_audit(house_id),
+    }
+
+
 def register_maintenance(app: FastAPI) -> None:
     @app.get(PREFIX + "/audit/{house_id}")
     async def audit(request: Request, house_id: str):
@@ -250,6 +375,11 @@ def register_maintenance(app: FastAPI) -> None:
         from app.main import download_pending_media_files
         await download_pending_media_files(house_id, limit=max(1, min(30, limit)))
         return {"house_id": house_id, "after": media_audit(house_id)}
+
+    @app.post(PREFIX + "/media/{house_id}/repair-variants")
+    async def repair_variants(request: Request, house_id: str, limit: int = 20):
+        check_api_auth(request)
+        return await repair_pending_variant_groups(house_id, limit=limit)
 
     @app.post(PREFIX + "/merge/{target_id}/{source_id}")
     async def merge(request: Request, target_id: str, source_id: str,

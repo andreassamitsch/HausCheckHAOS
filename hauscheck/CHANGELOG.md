@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.12
+
+- Korrigiert Medien-Importstau: Willhaben `_thumb`, `_hoved` und Originalbild werden als drei Größen desselben Fotos erkannt; der Reparaturlauf lädt bevorzugt nur das vollständige Foto mit Fallback auf Vorschau und markiert ungenutzte Duplikate als übersprungen.
+- Fortlaufende Medienanalyse bleibt auf 30 Foto-Familien pro Aufruf begrenzt, mit detaillierten Downloadfehlern und ohne Wegwerfen bereits vorhandener Bilder.
+- Bei der Dublettenprüfung werden automatisch angehängte Wohnflächen-/Preis-/Portal-Suffixe im Inseratstitel ignoriert; die inhaltlichen Wohn-/Grund-/Preisdaten müssen dennoch übereinstimmen.
+
+
 ## 0.17.11
 
 - Token-geschützte Wartungs-API zur Diagnose ausstehender Mediendateien samt heruntergeladenen Bildern, URL-Dubletten und Fehlerstatistik.

@@ -44,6 +44,23 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(result, {"redundant_skipped": 1, "no_url_skipped": 1})
         self.assertEqual([x.args[0] for x in updated.call_args_list], ["b", "c"])
 
+    def test_photo_variants_have_exact_same_family(self):
+        full = "https://cache.willhaben.at/mmo/5/140/094/2725_-881261036.jpg"
+        thumb = "https://cache.willhaben.at/mmo/5/140/094/2725_-881261036_thumb.jpg"
+        hoved = "https://cache.willhaben.at/mmo/5/140/094/2725_-881261036_hoved.jpg"
+        other = "https://cache.willhaben.at/mmo/7/906/130/687_-881261036.jpg"
+        self.assertEqual(maintenance.image_family_key(full), maintenance.image_family_key(thumb))
+        self.assertEqual(maintenance.image_family_key(full), maintenance.image_family_key(hoved))
+        self.assertNotEqual(maintenance.image_family_key(full), maintenance.image_family_key(other))
+        self.assertEqual(maintenance._variant_priority(full), 0)
+        self.assertEqual(maintenance._variant_priority(thumb), 2)
+
+    def test_listing_title_ignores_only_structured_willhaben_suffix(self):
+        label = "St. Oswald ob Eibiswald - Ein Landhaus mit Seele - ein Juwel aus 1850"
+        relisted = label + ", 190 m², € 339.000,-, (8553 Sankt Oswald ob Eibiswald) - willhaben"
+        self.assertEqual(maintenance._normalized_title(label),
+                         maintenance._normalized_title(relisted))
+
     def test_merge_requires_real_evidence_before_creating_backup(self):
         target = {"id": "11111111", "title": "House A", "price_eur": 149000,
                   "living_area_m2": 830, "plot_area_m2": None}
