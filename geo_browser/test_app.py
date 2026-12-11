@@ -121,4 +121,23 @@ class TestBrowser(unittest.TestCase):
             r=app.cadastre_parcel("61112","640/3")
         self.assertEqual(r["area_from_uses_m2"],1461)
         self.assertEqual(get.call_args.args[0],"https://kataster.bev.gv.at/api/gst/61112/640/3/")
+    def test_area_search(self):
+        def fake_point(lat,lng):
+            return {"data":{"features":[{"properties":{"gst":{"gnr":"640/3" if lat>=47 else "640/4","kgez":"61112"}}}]}}
+        def fake_summary(kg,gnr):
+            return {"kg":kg,"gnr":gnr,"area_m2":1461 if gnr=="640/4" else 1500,"building_area_m2":100,"source":"test"},False
+        with patch.object(app,"cadastre_point",side_effect=fake_point),patch.object(app,"parcel_summary",side_effect=fake_summary):
+            r=app.cadastre_search_area(47,15,1461,60,30,10,0,8,True)
+        self.assertEqual(r["processed_sample_points"],8)
+        self.assertEqual(r["next_offset"],8)
+        self.assertEqual(len(r["candidates"]),2)
+        self.assertTrue(r["candidates"][0]["exact_match"])
+        self.assertEqual(r["candidates"][0]["gnr"],"640/4")
+        self.assertEqual(app.area_samples(60,30)[0],(0,0))
+    def test_area_search_failure(self):
+        with patch.object(app,"cadastre_point",side_effect=HTTPException(502,"provider down")):
+            r=app.cadastre_search_area(47,15,1461,25,25,10,0,5,True)
+        self.assertEqual(len(r["errors"]),5)
+        self.assertEqual(r["candidates"],[])
+        self.assertIsNone(r["next_offset"])
 if __name__=="__main__": unittest.main()

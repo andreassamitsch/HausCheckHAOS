@@ -1,5 +1,5 @@
 name: "HausCheck Geo Browser"
-version: "0.2.6"
+version: "0.2.7"
 slug: geo_browser
 description: "Google Maps Browseransicht und offene Geodaten für Immobilienrecherche"
 url: "https://github.com/andreassamitsch/HausCheckHAOS/tree/main/geo_browser"
