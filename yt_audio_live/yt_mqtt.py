@@ -37,9 +37,12 @@ class MusicMqttBridge:
         self.client = None
         self.lock = threading.RLock()
         self.command_lock = threading.Lock()
+        self.suggest_pending = None
+        self.suggest_running = False
         self.wake = threading.Event()
         self.info = {
             "search_query": "", "search_kind": "songs", "search_results": [],
+            "suggestion_query": "", "suggestion_id": "", "suggestions": [],
             "playlists": [], "list_playlist_id": "", "list_title": "", "list_tracks": [],
             "last_error": "", "last_action": "", "last_command_at": 0
         }
@@ -185,11 +188,7 @@ class MusicMqttBridge:
             self._prepare_output(cmd)
             track=self._find_track(cmd.get("video_id"))
             self.resolve_source(track["video_id"])
-            if action=="start_radio":
-                recommended=catalog.radio(track["video_id"],limit=35)
-                self.player.start(track,rest=recommended,radio=True)
-            else:
-                self.player.start(track,radio=False)
+            self.player.start(track,radio=(action=="start_radio" or cmd.get("radio") is not False))
         elif action=="start_playlist_track":
             # Starting a song inside a playlist must continue with that playlist,
             # rather than turning it into a one-song playback session.
@@ -275,6 +274,36 @@ class MusicMqttBridge:
     def _on_disconnect(self,client,userdata,disconnect_flags,reason_code,properties):
         self.connected=False
 
+    def _suggest(self, cmd):
+        query = str(cmd.get("query") or "").strip()[:150]
+        request_id = str(cmd.get("request_id") or "")[:80]
+        with self.lock:
+            self.suggest_pending = (query, request_id)
+            if self.suggest_running:
+                return
+            self.suggest_running = True
+
+        def work():
+            while True:
+                with self.lock:
+                    request = self.suggest_pending
+                    self.suggest_pending = None
+                    if request is None:
+                        self.suggest_running = False
+                        return
+                query, request_id = request
+                try:
+                    rows = self.catalog_provider().suggestions(query)
+                except Exception as exc:
+                    LOG.info("suggestions_unavailable type=%s", type(exc).__name__)
+                    rows = []
+                with self.lock:
+                    if self.suggest_pending is not None:
+                        continue
+                    self.info.update(suggestion_query=query, suggestion_id=request_id, suggestions=rows[:8])
+                self.wake.set()
+        threading.Thread(target=work, name="ytmusic-suggestions", daemon=True).start()
+
     def _on_message(self,client,userdata,message):
         if message.topic!=COMMAND or len(message.payload)>4096:
             return
@@ -283,6 +312,10 @@ class MusicMqttBridge:
             if not isinstance(cmd,dict):
                 return
         except (ValueError,UnicodeDecodeError):
+            return
+
+        if cmd.get("action") == "suggest":
+            self._suggest(cmd)
             return
 
         def work():
@@ -335,6 +368,8 @@ class MusicMqttBridge:
           "repeat_mode":current.get("repeat_mode","off"),
           "search_query":info["search_query"],"search_kind":info["search_kind"],
           "search_results":info["search_results"][:20],
+          "suggestion_query":info["suggestion_query"],"suggestion_id":info["suggestion_id"],
+          "suggestions":info["suggestions"][:8],
           "playlists":info["playlists"][:65],
           "list_playlist_id":info["list_playlist_id"],
           "list_title":info["list_title"],"list_tracks":info["list_tracks"][:40],
