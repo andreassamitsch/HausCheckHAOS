@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.16
+
+- Google Maps ist direkt über eine Pill auf dem Titelbild und auf den Hausakten-Karten erreichbar. Die Beschriftung unterscheidet genaue Adresse, eingegrenzte Lage und Inseratsort.
+
 ## 0.17.15
 
 - Weblinks in Standortbelegen sind in allen Hausakten direkt anklickbar, auch in bereits gespeicherten Belegen.

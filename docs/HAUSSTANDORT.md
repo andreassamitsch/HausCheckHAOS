@@ -3,6 +3,8 @@
 Der recherchierte Standort erscheint oben in der Hausakte vor der Bewertung. Er ist von der Ortsangabe des Inserats getrennt und wird bei einer Inseratsaktualisierung nicht aus dieser Ortsangabe neu abgeleitet.
 Ab 0.17.15 werden HTTP(S)-Quellen im Belegfeld automatisch als klickbare Links angezeigt, auch in bestehenden Hausakten.
 
+Ab 0.17.16 erscheint der Google-Maps-Link automatisch auf dem Titelbild der Hausakte und in der Aktenübersicht. Ohne bestätigte Adresse unterscheidet die Beschriftung eine eingegrenzte Lage vom bloßen Inseratsort.
+
 ## Recherche und Speichern
 
 1. Prüfe, dass die Belege zum angebotenen Objekt gehören; eine Makleradresse oder eine ungefähre Inseratsmarkierung zählt nicht als Nachweis.

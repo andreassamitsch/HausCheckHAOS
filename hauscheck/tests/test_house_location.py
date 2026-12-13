@@ -2,6 +2,9 @@
 import os
 import tempfile
 import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from bs4 import BeautifulSoup
 
 from fastapi.testclient import TestClient
 
@@ -82,6 +85,42 @@ class HouseLocationTest(unittest.TestCase):
         self.assertIn(f'{url}</a>).', text)
         self.assertNotIn('href="javascript:', text)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", text)
+
+    def test_maps_pill_on_hero_detail_and_dashboard_distinguishes_precision(self):
+        def query(a):
+            self.assertEqual(urlsplit(a["href"]).netloc, "www.google.com")
+            self.assertEqual(a["rel"], ["noopener", "noreferrer"])
+            return parse_qs(urlsplit(a["href"]).query)["query"][0]
+
+        soup = BeautifulSoup(self.client.get(self.detail).text, "html.parser")
+        pill = soup.select_one(".object-hero-meta a.maps-pill")
+        self.assertIn("Inseratsort in Google Maps", pill.get_text())
+        self.assertEqual(pill["data-location-precision"], "listing")
+        self.assertEqual(query(pill), "1234 Testort, Österreich")
+        self.assertIn(".object-hero-meta a.maps-pill { pointer-events:auto; }", self.client.get(self.detail).text)
+
+        update_house_details(self.hid, {"researched_area": "Westlicher Ortsrand (Hinweis noch nicht bestätigt)"})
+        soup = BeautifulSoup(self.client.get(self.detail).text, "html.parser")
+        pill = soup.select_one(".object-hero-meta a.maps-pill")
+        self.assertIn("Ungefähre Lage", pill.get_text())
+        self.assertEqual(pill["data-location-precision"], "approximate")
+        self.assertEqual(query(pill), "Westlicher Ortsrand, Österreich")
+
+        update_house_details(self.hid, {"exact_address": "Beispielstraße 3 & Hof, 1234 Testort"})
+        soup = BeautifulSoup(self.client.get(self.detail).text, "html.parser")
+        hero_map = soup.select_one(".object-hero-meta a.maps-pill")
+        self.assertEqual(hero_map["data-location-precision"], "exact")
+        exact_query = "Beispielstraße 3 & Hof, 1234 Testort, Österreich"
+        self.assertEqual(query(hero_map), exact_query)
+        self.assertEqual(query(soup.select_one("#hausstandort a.maps-pill")), exact_query)
+        grid = BeautifulSoup(self.client.get("/").text, "html.parser")
+        card = grid.select_one(f'.house-card:has(a.house-card-title[href="houses/{self.hid}"])')
+        self.assertEqual(query(card.select_one("a.maps-pill")), exact_query)
+
+    def test_no_maps_pill_when_no_location_is_known(self):
+        update_house_details(self.hid, {"location_text": ""})
+        soup = BeautifulSoup(self.client.get(self.detail).text, "html.parser")
+        self.assertIsNone(soup.select_one("a.maps-pill"))
 
     def test_ingress_relative_form_and_redirect(self):
         ingress = {"X-Ingress-Path": "/api/hassio_ingress/test"}

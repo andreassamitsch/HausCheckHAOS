@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse
 
 import app.modern_ui as modern_ui
 import app.product_ui as product_ui
-from app.house_manage import house_location_card
+from app.house_manage import house_google_maps_link, house_location_card
 from app.house_merge import preview_for_dashboard
 from app.pipeline_status import get_pipeline_status
 from app.storage import get_house, list_houses, list_media, list_sources
@@ -71,6 +71,11 @@ MOBILE_FIRST_CSS = r"""
 .object-hero-meta { position:absolute; left:0; right:0; bottom:0; display:flex; flex-wrap:wrap; gap:6px; padding:48px 12px 11px; pointer-events:none; background:linear-gradient(transparent,rgba(4,7,10,.9)); }
 .hero-meta-chip { display:inline-flex; align-items:center; min-height:29px; padding:5px 9px; border-radius:999px; background:rgba(15,22,29,.82); border:1px solid rgba(255,255,255,.16); color:#f5f8fa; font-size:12px; font-weight:750; backdrop-filter:blur(8px); }
 .hero-meta-chip.location { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+a.maps-pill { cursor:pointer; display:inline-flex; align-items:center; gap:5px; min-height:36px; text-decoration:none; white-space:nowrap; border:1px solid #609bd0; color:#e4f2ff; background:#17436a; }
+a.maps-pill:hover { background:#235680; text-decoration:underline; }
+a.maps-pill:focus-visible { outline:2px solid #a6d7ff; outline-offset:2px; }
+.object-hero-meta a.maps-pill { pointer-events:auto; }
+
 .hero-gallery-hint { position:absolute; top:9px; right:9px; display:inline-flex; align-items:center; gap:6px; padding:7px 9px; border-radius:999px; background:rgba(8,13,18,.76); border:1px solid rgba(255,255,255,.18); color:white; font-size:12px; font-weight:700; pointer-events:none; backdrop-filter:blur(8px); }
 .object-heading { padding:15px 2px 2px; }
 .object-heading h1 { margin:0; font-size:26px; line-height:1.12; letter-spacing:-.03em; }
@@ -271,6 +276,7 @@ def _house_card(house: dict[str, Any]) -> str:
           <span class="pill">{modern_ui.main.num(house.get('living_area_m2'),' m² Wfl.')}</span>
           <span class="pill">{modern_ui.main.num(house.get('plot_area_m2'),' m² Grund')}</span>
           <span class="pill">HWB {modern_ui.main.num(house.get('energy_hwb'))}</span>
+          {house_google_maps_link(house)}
         </div>
         <div class="muted house-card-time">Importiert: {esc(format_datetime(house.get('created_at')))}</div>
         <div class="house-card-actions">
@@ -510,6 +516,7 @@ def register_mobile_first_ui(app: FastAPI) -> None:
             <span class="hero-meta-chip">{modern_ui.main.num(house.get('living_area_m2'),' m² Wfl.')}</span>
             <span class="hero-meta-chip">{modern_ui.main.num(house.get('plot_area_m2'),' m² Grund')}</span>
             <span class="hero-meta-chip">HWB {modern_ui.main.num(house.get('energy_hwb'))}</span>
+            {house_google_maps_link(house, hero=True)}
           </div>
         </div>
         <div class="object-heading"><h1>{esc(house.get('title'))}</h1></div>
