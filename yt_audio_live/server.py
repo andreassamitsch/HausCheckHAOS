@@ -556,21 +556,22 @@ def warm_inner(vids):
 
     def worker():
         try:
+            # Do not acquire the player lock while holding the backend lock.
+            status = PLAYER.status()
+            current = status.get("current") or {}
+            queue = status.get("queue") or []
+            wanted = (current.get("video_id") if status.get("cast_state") == "stopped"
+                      else (queue[0].get("video_id") if queue and status.get("cast_state") == "playing" else None))
+            if status.get("audio_preparing") or candidate != wanted:
+                with WARM_LOCK:
+                    WARM_LAST.pop(candidate, None)
+                return
             # Never enqueue behind an active foreground preparation.
             if not INNER.lock.acquire(blocking=False):
                 with WARM_LOCK:
                     WARM_LAST.pop(candidate, None)
                 return
             try:
-                status = PLAYER.status()
-                if status.get("audio_preparing"):
-                    return
-                current = status.get("current") or {}
-                queue = status.get("queue") or []
-                wanted = (current.get("video_id") if status.get("cast_state") == "stopped"
-                          else (queue[0].get("video_id") if queue and status.get("cast_state") == "playing" else None))
-                if candidate != wanted:
-                    return
                 INNER.resolve(candidate, inner_cookie())
             finally:
                 INNER.lock.release()
