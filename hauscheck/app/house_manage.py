@@ -5,6 +5,7 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse
@@ -142,6 +143,34 @@ def save_researched_location(house_id: str, data: HouseLocation) -> dict[str, st
     return researched_location(updated)
 
 
+_LOCATION_URL = re.compile(r'''(?<![\w/])https?://[^\s<>"'\x00-\x1f\x7f]+''', re.IGNORECASE)
+
+
+def _location_basis_html(basis: str) -> str:
+    pieces = []
+    end = 0
+    for match in _LOCATION_URL.finditer(basis):
+        pieces.append(esc(basis[end:match.start()]))
+        raw = match.group()
+        url = raw.rstrip(".,;:!?")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        try:
+            target = urlsplit(url)
+            valid = (target.scheme in ("https", "http") and target.hostname
+                     and target.username is None and target.password is None and "\\" not in url)
+        except ValueError:
+            valid = False
+        if valid:
+            pieces.append(f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(url)}</a>')
+            pieces.append(esc(raw[len(url):]))
+        else:
+            pieces.append(esc(raw))
+        end = match.end()
+    pieces.append(esc(basis[end:]))
+    return "".join(pieces)
+
+
 def house_location_card(house: dict[str, Any]) -> str:
     loc = researched_location(house)
     if loc["exact_address"]:
@@ -151,7 +180,7 @@ def house_location_card(house: dict[str, Any]) -> str:
     else:
         label, value = "Noch nicht ermittelt", None
     detail = f" · <strong>{esc(value)}</strong>" if value else ""
-    basis = f'<p class="muted" style="overflow-wrap:anywhere">Beleg: {esc(loc["basis"])}</p>' if loc["basis"] else ""
+    basis = f'<p class="muted" style="overflow-wrap:anywhere">Beleg: {_location_basis_html(loc["basis"])}</p>' if loc["basis"] else ""
     return f"""
     <section class="card" id="hausstandort" aria-labelledby="hausstandort-heading">
       <h2 id="hausstandort-heading">Standort des Hauses</h2>

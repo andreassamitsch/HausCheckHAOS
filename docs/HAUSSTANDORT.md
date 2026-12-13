@@ -1,6 +1,7 @@
 # Standort des Hauses (ab HausCheck Pro 0.17.14)
 
 Der recherchierte Standort erscheint oben in der Hausakte vor der Bewertung. Er ist von der Ortsangabe des Inserats getrennt und wird bei einer Inseratsaktualisierung nicht aus dieser Ortsangabe neu abgeleitet.
+Ab 0.17.15 werden HTTP(S)-Quellen im Belegfeld automatisch als klickbare Links angezeigt, auch in bestehenden Hausakten.
 
 ## Recherche und Speichern
 
