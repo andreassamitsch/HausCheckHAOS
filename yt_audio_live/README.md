@@ -1,5 +1,16 @@
 # YouTube Music Live for Home Assistant OS
 
+## 0.3.0 – InnerTubeX migration candidate
+
+- JVM bridge pinned to the same InnerTubeX revision as Metrolist (96a4731632ef132eee52c8bdfd028c2dd62e194a), using the library's standard authenticated extraction and SABR/direct streaming.
+- Existing ytmusicapi catalog, sign-in flow, queue, shuffle, repeat, radio and Cast HTTP/MP3 interface stay unchanged.
+- `stream_backend: innertubex` selects the new implementation; `yt_dlp` is a rollback option. No automatic fallback on access rejection.
+- Short-lived private staging: at most four complete tracks, 32 MiB/15 minutes per track, five-minute reuse TTL; active readers retain a private lease. Full FFmpeg duration validation before receiver playback. Initial startup is deliberately not optimized; prefetch is disabled for this candidate.
+- Authenticated `GET /api/validate-innertubex?video_id=...` performs a receiver-free full-track check. No credentials or media URLs in logs. The caller must have authorized access to the media; the bridge fails closed on missing credentials or terminal access errors.
+- InnerTubeX is GPL-3.0; upstream source: https://github.com/MetrolistGroup/innertubex/tree/96a4731632ef132eee52c8bdfd028c2dd62e194a . The bridge is distributed under GPL-3.0-compatible terms; review license obligations before distributing the combined image.
+- Candidate: do not enable on production until JVM build, offline tests and real full-track tests pass.
+
+
 ## Release 0.2.51 – Standard downloader diagnostic (13 December 2026)
 
 - Restore the previous 256 KiB range size after live validation of extractor-sized ranges failed. Keep bounded source renewal and incomplete-stream detection.
