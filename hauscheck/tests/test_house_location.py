@@ -68,6 +68,21 @@ class HouseLocationTest(unittest.TestCase):
         self.assertIn("Westlicher Ortsrand", text)
         self.assertIn("&lt;script&gt;Testmarker&lt;/script&gt;", text)
 
+    def test_existing_location_evidence_links_are_clickable_and_escaped(self):
+        update_house_details(self.hid, {
+            "exact_address": "Beispielstraße 3",
+            "location_basis": (
+                "Street View (https://www.google.com/maps/@?api=1&map_action=pano&pano=test). "
+                "Unsicher: javascript:alert(1) <img src=x onerror=alert(1)>"
+            ),
+        })
+        text = self.client.get(self.detail).text
+        url = "https://www.google.com/maps/@?api=1&amp;map_action=pano&amp;pano=test"
+        self.assertIn(f'href="{url}" target="_blank" rel="noopener noreferrer"', text)
+        self.assertIn(f'{url}</a>).', text)
+        self.assertNotIn('href="javascript:', text)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", text)
+
     def test_ingress_relative_form_and_redirect(self):
         ingress = {"X-Ingress-Path": "/api/hassio_ingress/test"}
         edit = self.client.get(f"{self.detail}/edit", headers=ingress)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.15
+
+- Weblinks in Standortbelegen sind in allen Hausakten direkt anklickbar, auch in bereits gespeicherten Belegen.
+
 ## 0.17.14
 
 - Zeigt den recherchierten Standort direkt im Kopfbereich jeder Hausakte, getrennt von der Ortsangabe des Inserats.
