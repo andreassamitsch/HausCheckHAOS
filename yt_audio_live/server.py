@@ -21,7 +21,7 @@ from pathlib import Path
 import yt_dlp
 from music_catalog import Catalog, checked_video_id, checked_playlist_id
 from playback import Playback
-from audio_level import AudioLevel, measure, input_args, audio_input
+from audio_level import AudioLevel, measure, input_args, audio_input, validate_full_audio
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("yt_audio_live")
@@ -265,12 +265,12 @@ def _cache_put(vid, entry):
         SOURCE_CACHE.pop(next(iter(SOURCE_CACHE)))
 
 
-def _extract_source(vid, cookiefile, warm_only=False):
+def _extract_source(vid, cookiefile, warm_only=False, expected_format=None, expected_size=None):
     """Resolve and validate bytes, without contacting any HA receiver."""
     started = time.monotonic()
     base = {
         "quiet": True, "no_warnings": False, "noplaylist": True,
-        "format": "bestaudio/best",
+        "format": expected_format or "bestaudio/best",
         "skip_download": True, "socket_timeout": 15,
         "retries": 1, "extractor_retries": 1,
         "js_runtimes": {"deno": {}, "node": {}},
@@ -320,6 +320,12 @@ def _extract_source(vid, cookiefile, warm_only=False):
                     sniff = check.read(1024)
                     if check.status not in (200, 206) or not sniff:
                         raise RuntimeError("Audio server returned no bytes")
+                    cr = re.fullmatch(r"bytes 0-(\d+)/(\d+)", check.headers.get("Content-Range", ""))
+                    size = int(cr[2]) if cr else (int(check.headers.get("Content-Length", "0")) if check.status == 200 else None)
+                    if expected_size is not None and size != expected_size:
+                        raise RuntimeError("Replacement byte length differs")
+                    if expected_format is not None and info.get("format_id") != expected_format:
+                        raise RuntimeError("Replacement format differs")
             except HTTPError as http_error:
                 LOG.warning("audio_url_rejected video_id=%s strategy=%s http=%d",
                             vid, label, http_error.code)
@@ -327,6 +333,7 @@ def _extract_source(vid, cookiefile, warm_only=False):
             entry = {
                 "url": url, "headers": headers, "duration": info.get("duration"),
                 "strategy": label, "time": time.monotonic(),
+                "format": info.get("format_id"), "size": size,
             }
             LOG.info("source_resolved video_id=%s strategy=%s format=%s elapsed_ms=%d",
                      vid, label, info.get("format_id"),
@@ -343,7 +350,7 @@ def _extract_source(vid, cookiefile, warm_only=False):
     ) from last_error
 
 
-def resolve_source(vid):
+def resolve_source_entry(vid):
     checked_video_id(vid)
     # Reuse an already-running preparation of this exact title, not another one.
     with WARM_LOCK:
@@ -369,10 +376,36 @@ def resolve_source(vid):
                     entry = None
             if entry:
                 LOG.info("source_cache_hit video_id=%s age_ms=%d", vid, (time.monotonic()-entry["time"])*1000)
-                return entry["url"], entry["headers"]
+                return entry
         entry = _extract_source(vid, YT_DLP_COOKIE_FILE)
         _cache_put(vid, entry)
-        return entry["url"], entry["headers"]
+        return entry
+
+
+def resolve_source(vid):
+    entry = resolve_source_entry(vid)
+    return entry["url"], entry["headers"]
+
+
+def renewal_for(vid, initial):
+    # Never join bytes from another title or an incompatible representation.
+    fmt = initial.get("format")
+    if not isinstance(fmt, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", fmt):
+        return None
+    epoch = SOURCE_EPOCH
+    def renew(rejected_url, size):
+        with SOURCE_LOCK:
+            if SOURCE_EPOCH != epoch:
+                return None
+            cached = SOURCE_CACHE.get(vid)
+            if cached and cached.get("url") == rejected_url:
+                SOURCE_CACHE.pop(vid, None)
+            entry = _extract_source(vid, YT_DLP_COOKIE_FILE, expected_format=fmt, expected_size=size)
+            if entry["url"] == rejected_url:
+                return None
+            _cache_put(vid, entry)
+            return entry["url"], entry["headers"]
+    return renew
 
 
 def warm_source(vids):
@@ -560,11 +593,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not LEVEL_PROBE_SLOT.acquire(blocking=False):
                     return self.json_reply(429, {"error": "measurement already running"})
                 try:
-                    url, headers = resolve_source(vid)
+                    entry = resolve_source_entry(vid)
                     result = {"video_id": vid, "start_seconds": start,
-                              "duration_seconds": duration, **measure(url, headers, start, duration)}
+                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"))}
                     LOG.info("audio_level_measured video_id=%s rms_dbfs=%.1f lufs=%.1f peak_dbfs=%.1f",
                              vid, result["rms_dbfs"], result["integrated_lufs"], result["peak_dbfs"])
+                finally:
+                    LEVEL_PROBE_SLOT.release()
+            elif path == "/api/validate-full-audio":
+                vid = checked_video_id((args.get("video_id") or [""])[0])
+                if not LEVEL_PROBE_SLOT.acquire(blocking=False):
+                    return self.json_reply(429, {"error": "measurement already running"})
+                try:
+                    entry = resolve_source_entry(vid)
+                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"))}
+                    LOG.info("full_audio_validated video_id=%s decoded=%s expected=%s renewals=%s", vid, result["decoded_seconds"], result["expected_seconds"], result["renewals"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
             elif path == "/api/probe":
@@ -728,12 +771,14 @@ class Handler(BaseHTTPRequestHandler):
         started = time.monotonic()
         proc = None
         relay = None
+        report = {}
+        stream_complete = False
         try:
-            source, source_headers = resolve_source(vid)
-            relay = audio_input(source, source_headers)
+            entry = resolve_source_entry(vid)
+            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report)
             local_url = relay.__enter__()
             command = input_args(local_url, {}, start)
-            command += ["-loglevel", "error"] + AUDIO_LEVEL.filter_args()
+            command += ["-xerror", "-loglevel", "error"] + AUDIO_LEVEL.filter_args()
             command.extend(["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3",
                             "-flush_packets", "1", "pipe:1"])
             LOG.info("stream_audio_gain video_id=%s gain_db=%.1f", vid, AUDIO_LEVEL.gain)
@@ -759,8 +804,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"\r\n")
                 self.wfile.flush()
                 count += len(piece)
-            self.wfile.write(b"0\r\n\r\n")
-            self.wfile.flush()
+            proc.wait(timeout=5)
+            if proc.returncode or report.get("failed") or not count:
+                LOG.warning("stream_incomplete video_id=%s bytes=%d offset=%s", vid, count, report.get("failure_offset"))
+                self.close_connection = True
+            else:
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                stream_complete = True
         except (BrokenPipeError, ConnectionResetError, OSError):
             LOG.info("client_closed_stream video_id=%s", vid)
         except AudioSourceUnavailable:
@@ -789,8 +840,8 @@ class Handler(BaseHTTPRequestHandler):
                     LOG.warning("ffmpeg_failed video_id=%s code=%s error=%r",
                                 vid, proc.returncode,
                                 re.sub(r"https?://\S+", "[redacted-url]", stderr)[:400])
-                LOG.info("stream_done video_id=%s exit_code=%s elapsed_ms=%d",
-                         vid, proc.returncode, (time.monotonic()-started)*1000)
+                LOG.info("stream_done video_id=%s exit_code=%s complete=%s renewals=%s elapsed_ms=%d",
+                         vid, proc.returncode, stream_complete, report.get("renewals"), (time.monotonic()-started)*1000)
             if relay is not None:
                 relay.__exit__(None, None, None)
             STREAM_SLOTS.release()
@@ -799,6 +850,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.2.48 player_client=%s player=%s",
+    LOG.info("server_started version=0.2.49 player_client=%s player=%s",
              CLIENT, PLAYER.entity_id)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
