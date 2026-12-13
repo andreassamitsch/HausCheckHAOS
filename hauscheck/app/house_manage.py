@@ -5,7 +5,7 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse
@@ -171,6 +171,30 @@ def _location_basis_html(basis: str) -> str:
     return "".join(pieces)
 
 
+def house_google_maps_link(house: dict[str, Any], *, hero: bool = False) -> str:
+    loc = researched_location(house)
+    if loc["exact_address"]:
+        query, kind, label = loc["exact_address"], "exact", "Google Maps"
+    elif loc["approximate_area"]:
+        query, kind, label = loc["approximate_area"], "approximate", "Ungefähre Lage in Google Maps"
+        # Explanatory uncertainty belongs in the UI, not in the map search text.
+        query = re.sub(r"\s*\(Hinweis noch nicht bestätigt\)\s*$", "", query, flags=re.IGNORECASE)
+    else:
+        query, kind, label = clean_text(house.get("location_text")), "listing", "Inseratsort in Google Maps"
+    if not query or query.casefold() in {"-", "–", "unbekannt", "lage unbekannt", "ort unbekannt"}:
+        return ""
+    if not re.search(r"\b(?:österreich|austria)\b", query, flags=re.IGNORECASE):
+        query += ", Österreich"
+    url = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": query})
+    css = "hero-meta-chip" if hero else "pill"
+    precision = {"exact": "Bestätigte Adresse", "approximate": "Ungefähre Lage", "listing": "Nur Ortsangabe des Inserats"}[kind]
+    return (
+        f'<a class="{css} maps-pill" data-location-precision="{kind}" href="{esc(url)}" '
+        f'target="_blank" rel="noopener noreferrer" aria-label="{label}: {precision}">'
+        f'<span aria-hidden="true">↗</span> {label}</a>'
+    )
+
+
 def house_location_card(house: dict[str, Any]) -> str:
     loc = researched_location(house)
     if loc["exact_address"]:
@@ -185,6 +209,7 @@ def house_location_card(house: dict[str, Any]) -> str:
     <section class="card" id="hausstandort" aria-labelledby="hausstandort-heading">
       <h2 id="hausstandort-heading">Standort des Hauses</h2>
       <p style="overflow-wrap:anywhere">{label}{detail}</p>
+      {house_google_maps_link(house)}
       {basis}
     </section>
     """
