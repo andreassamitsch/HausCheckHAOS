@@ -1,5 +1,12 @@
 # YouTube Music Live for Home Assistant OS
 
+## Release 0.2.49 – Stream recovery and full-track diagnostics (13 December 2026)
+
+- Refresh an interrupted source through the existing authenticated extractor, at most twice. Only the same video, format and byte length can continue in the open decoder. Persistent access errors stop the stream.
+- Report incomplete streams instead of terminating their HTTP chunked body normally. Log offsets and renewal counts without source URLs.
+- Add authenticated receiver-free `GET /api/validate-full-audio?video_id=...` for full-track decode and duration verification, bounded to 15-minute tracks.
+- Pin yt-dlp 2026.12.12; regression tests simulate source expiry and incompatible replacement lengths.
+
 ## Release 0.2.45 – Reliable natural track transitions (29 November 2026)
 
 - Include the final bounded Cast polling interval even when the receiver reports no usable media position. This prevents normal song endings from being misclassified as external stops.
