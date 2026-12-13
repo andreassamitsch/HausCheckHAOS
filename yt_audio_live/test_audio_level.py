@@ -39,4 +39,39 @@ class AudioLevelTests(unittest.TestCase):
         self.assertNotIn("Bad", h)
         self.assertNotIn("Referer:", h)
 
+    def test_relay_preserves_ranges_and_headers(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        from urllib.request import Request, urlopen
+        from audio_level import audio_input
+        payload = b"0123456789" * 80000
+        seen = []
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                lo, hi = map(int, self.headers["Range"][6:].split("-"))
+                seen.append((lo, hi, self.headers.get("Origin")))
+                hi = min(hi, len(payload)-1)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(payload)}")
+                self.send_header("Content-Length", str(hi-lo+1))
+                self.end_headers()
+                self.wfile.write(payload[lo:hi+1])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with audio_input(f"http://127.0.0.1:{server.server_port}/audio", {"Origin":"https://music.youtube.com"}) as local:
+                with urlopen(Request(local, headers={"Range":"bytes=100-700000"}), timeout=5) as response:
+                    self.assertEqual(response.status, 206)
+                    self.assertEqual(response.read(), payload[100:700001])
+                    self.assertEqual(response.headers["Content-Range"], f"bytes 100-700000/{len(payload)}")
+            self.assertGreater(len(seen), 1)
+            self.assertTrue(all(hi-lo < 256*1024 and origin == "https://music.youtube.com" for lo, hi, origin in seen))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=1)
+
 if __name__ == "__main__": unittest.main()
