@@ -42,10 +42,19 @@ class AudioLevel:
 
 def input_args(url, headers, start=0):
     args = ["ffmpeg", "-hide_banner", "-nostdin"]
-    for header, switch in (("User-Agent", "-user_agent"), ("Referer", "-referer")):
-        value = headers.get(header)
-        if isinstance(value, str) and value and "\r" not in value and "\n" not in value:
-            args.extend((switch, value))
+    # Use the same end-to-end request headers as the successful source probe.
+    # FFmpeg owns Range and connection framing so seeks remain functional.
+    excluded = {"host", "range", "connection", "content-length",
+                "transfer-encoding", "accept-encoding", "proxy-authorization"}
+    forwarded = []
+    for name, value in headers.items():
+        if (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", name)
+                and name.lower() not in excluded
+                and isinstance(value, str) and value
+                and "\r" not in value and "\n" not in value):
+            forwarded.append(f"{name}: {value}\r\n")
+    if forwarded:
+        args.extend(["-headers", "".join(forwarded)])
     args.extend(["-rw_timeout", "15000000"])
     if start:
         args.extend(["-ss", str(start)])
