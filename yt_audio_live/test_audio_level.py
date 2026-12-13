@@ -27,5 +27,16 @@ class AudioLevelTests(unittest.TestCase):
         a = input_args("https://test.invalid/audio", {"User-Agent":"ok", "Referer":"bad\nheader"}, 45)
         self.assertIn("45", a)
         self.assertNotIn("-referer", a)
+        self.assertEqual(a[a.index("-headers")+1], "User-Agent: ok\r\n")
+
+    def test_complete_source_headers(self):
+        a = input_args("https://test.invalid/audio", {"user-agent":"ua", "Origin":"https://music.youtube.com", "Accept":"*/*", "Range":"bytes=0-1023", "Bad\nHeader":"x", "Referer":"bad\r\nheader"}, 0)
+        h = a[a.index("-headers")+1]
+        self.assertIn("Origin: https://music.youtube.com\r\n", h)
+        self.assertIn("user-agent: ua\r\n", h)
+        self.assertIn("Accept: */*\r\n", h)
+        self.assertNotIn("Range:", h)
+        self.assertNotIn("Bad", h)
+        self.assertNotIn("Referer:", h)
 
 if __name__ == "__main__": unittest.main()
