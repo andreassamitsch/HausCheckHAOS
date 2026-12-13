@@ -409,6 +409,57 @@ def renewal_for(vid, initial):
     return renew
 
 
+def validate_native_audio(vid):
+    """Test yt-dlp's standard authenticated downloader, with no receiver."""
+    with tempfile.TemporaryDirectory(prefix="yt-native-test-") as tmp:
+        def bounded(info, *, incomplete=False):
+            if incomplete:
+                return None
+            duration = info.get("duration")
+            if not isinstance(duration, (int, float)) or not 1 <= duration <= 900:
+                return "Track duration unknown or exceeds test limit"
+            return None
+        options = {
+            "quiet": True, "no_warnings": False, "noplaylist": True,
+            "format": "bestaudio",
+            "outtmpl": os.path.join(tmp, "audio.%(ext)s"),
+            "max_filesize": 32 * 1024 * 1024, "match_filter": bounded,
+            "socket_timeout": 12, "retries": 0, "extractor_retries": 0,
+            "fragment_retries": 0,
+            "js_runtimes": {"deno": {}, "node": {}},
+            "logger": ExtractionDiagnostics(),
+        }
+        if CLIENT != "auto":
+            options["extractor_args"] = {"youtube": {"player_client": [CLIENT]}}
+        with SOURCE_LOCK:
+            if YT_DLP_COOKIE_FILE:
+                copy = os.path.join(tmp, "cookies.txt")
+                shutil.copyfile(YT_DLP_COOKIE_FILE, copy)
+                os.chmod(copy, 0o600)
+                options["cookiefile"] = copy
+        try:
+            with yt_dlp.YoutubeDL(options) as downloader:
+                info = downloader.extract_info("https://www.youtube.com/watch?v=" + vid, download=True)
+                name = downloader.prepare_filename(info)
+        except Exception as exc:
+            LOG.warning("native_audio_failed video_id=%s reason=%s", vid, diagnostic_reason(exc))
+            raise RuntimeError("Native audio retrieval failed") from exc
+        size = os.path.getsize(name)
+        if not 0 < size <= 32 * 1024 * 1024:
+            raise RuntimeError("Invalid native audio size")
+        result = subprocess.run(
+            input_args(name, {}) + ["-xerror", "-loglevel", "error", "-nostats",
+            "-progress", "pipe:1", "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, timeout=100, check=False)
+        times = re.findall(r"^out_time_us=(\d+)$", result.stdout.decode("utf-8", "replace"), re.M)
+        decoded = int(times[-1]) / 1000000 if times else 0
+        if result.returncode or decoded < info["duration"] - 3:
+            raise RuntimeError("Incomplete native audio decode")
+        return {"decoded_seconds": round(decoded, 2), "expected_seconds": info["duration"],
+                "bytes_read": size, "format": info.get("format_id")}
+
+
 def warm_source(vids):
     """Prepare up to four candidates in order, using a single background worker."""
     global WARM_PENDING, WARM_RUNNING
@@ -596,9 +647,18 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     entry = resolve_source_entry(vid)
                     result = {"video_id": vid, "start_seconds": start,
-                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=entry.get("chunk_size", 256 * 1024))}
+                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)}
                     LOG.info("audio_level_measured video_id=%s rms_dbfs=%.1f lufs=%.1f peak_dbfs=%.1f",
                              vid, result["rms_dbfs"], result["integrated_lufs"], result["peak_dbfs"])
+                finally:
+                    LEVEL_PROBE_SLOT.release()
+            elif path == "/api/validate-native-audio":
+                vid = checked_video_id((args.get("video_id") or [""])[0])
+                if not LEVEL_PROBE_SLOT.acquire(blocking=False):
+                    return self.json_reply(429, {"error": "measurement already running"})
+                try:
+                    result = {"video_id": vid, **validate_native_audio(vid)}
+                    LOG.info("native_audio_validated video_id=%s decoded=%s", vid, result["decoded_seconds"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
             elif path == "/api/validate-full-audio":
@@ -607,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json_reply(429, {"error": "measurement already running"})
                 try:
                     entry = resolve_source_entry(vid)
-                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=entry.get("chunk_size", 256 * 1024))}
+                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)}
                     LOG.info("full_audio_validated video_id=%s decoded=%s expected=%s renewals=%s", vid, result["decoded_seconds"], result["expected_seconds"], result["renewals"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
@@ -776,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
         stream_complete = False
         try:
             entry = resolve_source_entry(vid)
-            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=entry.get("chunk_size", 256 * 1024))
+            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=256 * 1024)
             local_url = relay.__enter__()
             command = input_args(local_url, {}, start)
             command += ["-xerror", "-loglevel", "error"] + AUDIO_LEVEL.filter_args()
@@ -851,6 +911,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.2.50 player_client=%s player=%s",
+    LOG.info("server_started version=0.2.51 player_client=%s player=%s",
              CLIENT, PLAYER.entity_id)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
