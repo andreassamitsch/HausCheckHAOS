@@ -22,6 +22,7 @@ import yt_dlp
 from music_catalog import Catalog, checked_video_id, checked_playlist_id
 from playback import Playback
 from audio_level import AudioLevel, measure, input_args, audio_input, validate_full_audio
+from inner_backend import InnerTubeBackend
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("yt_audio_live")
@@ -58,6 +59,14 @@ def load_catalog():
 
 
 CATALOG = load_catalog()
+STREAM_BACKEND = OPTIONS.get("stream_backend", "innertubex")
+if STREAM_BACKEND not in ("innertubex", "yt_dlp"):
+    raise SystemExit("Unsupported stream backend")
+INNER = InnerTubeBackend()
+
+def inner_cookie():
+    return next((v for k, v in CATALOG.auth_headers.items() if k.lower() == "cookie"), "")
+
 SOURCE_CACHE = {}
 SOURCE_LOCK = threading.RLock()
 SOURCE_EPOCH = 0
@@ -353,6 +362,8 @@ def _extract_source(vid, cookiefile, warm_only=False, expected_format=None, expe
 
 def resolve_source_entry(vid):
     checked_video_id(vid)
+    if STREAM_BACKEND == "innertubex":
+        return INNER.resolve(vid, inner_cookie())
     # Reuse an already-running preparation of this exact title, not another one.
     with WARM_LOCK:
         pending = WARM_INFLIGHT.get(vid)
@@ -385,7 +396,7 @@ def resolve_source_entry(vid):
 
 def resolve_source(vid):
     entry = resolve_source_entry(vid)
-    return entry["url"], entry["headers"]
+    return (entry["path"], {}) if "path" in entry else (entry["url"], entry["headers"])
 
 
 def renewal_for(vid, initial):
@@ -462,6 +473,10 @@ def validate_native_audio(vid):
 
 def warm_source(vids):
     """Prepare up to four candidates in order, using a single background worker."""
+    # Full-track staging is deliberately on demand until startup latency and
+    # resource use have been measured on the production host.
+    if STREAM_BACKEND == "innertubex":
+        return
     global WARM_PENDING, WARM_RUNNING
     if isinstance(vids, str):
         vids = [vids]
@@ -584,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         args = parse_qs(parsed.query)
         if path == "/health":
-            return self.json_reply(200, {"ok": True, "version": "0.2.44",
+            return self.json_reply(200, {"ok": True, "version": "0.3.0", "stream_backend": STREAM_BACKEND,
                                          "player_client": CLIENT,
                                          "api_auth": True})
         stream = VIDEO_RE.fullmatch(path)
@@ -608,13 +623,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_reply(405, {"error": "HEAD not supported for API"})
         try:
             if path == "/api/status":
-                result = PLAYER.status()
+                result = {**PLAYER.status(), "stream_backend": STREAM_BACKEND}
             elif path == "/api/auth":
                 result = {"ytmusic_account_connected": CATALOG.authenticated,
                           "audio_browser_session": bool(YT_DLP_COOKIE_FILE),
                           "browser_login_available": True}
             elif path == "/api/diagnostics":
-                result = cookie_diagnostics()
+                result = {**cookie_diagnostics(), "stream_backend": STREAM_BACKEND, "innertubex_ready": INNER.health()}
                 try:
                     result["playlist_access_verified"] = bool(CATALOG.library_playlists(1))
                 except Exception as exc:
@@ -645,9 +660,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not LEVEL_PROBE_SLOT.acquire(blocking=False):
                     return self.json_reply(429, {"error": "measurement already running"})
                 try:
-                    entry = resolve_source_entry(vid)
+                    if STREAM_BACKEND == "innertubex":
+                        with INNER.lease(vid, inner_cookie()) as entry:
+                            levels = measure(entry["path"], {}, start, duration, local=True)
+                    else:
+                        entry = resolve_source_entry(vid)
+                        levels = measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)
                     result = {"video_id": vid, "start_seconds": start,
-                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)}
+                              "duration_seconds": duration, **levels}
                     LOG.info("audio_level_measured video_id=%s rms_dbfs=%.1f lufs=%.1f peak_dbfs=%.1f",
                              vid, result["rms_dbfs"], result["integrated_lufs"], result["peak_dbfs"])
                 finally:
@@ -661,19 +681,35 @@ class Handler(BaseHTTPRequestHandler):
                     LOG.info("native_audio_validated video_id=%s decoded=%s", vid, result["decoded_seconds"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
+            elif path == "/api/validate-innertubex":
+                vid = checked_video_id((args.get("video_id") or [""])[0])
+                if not LEVEL_PROBE_SLOT.acquire(blocking=False):
+                    return self.json_reply(429, {"error": "measurement already running"})
+                try:
+                    entry = INNER.resolve(vid, inner_cookie(), fresh=True)
+                    result = {"video_id": vid, "decoded_seconds": entry["decoded_seconds"], "expected_seconds": entry["duration"], "bytes_read": entry["size"], "source_strategy": entry["strategy"]}
+                finally:
+                    LEVEL_PROBE_SLOT.release()
             elif path == "/api/validate-full-audio":
                 vid = checked_video_id((args.get("video_id") or [""])[0])
                 if not LEVEL_PROBE_SLOT.acquire(blocking=False):
                     return self.json_reply(429, {"error": "measurement already running"})
                 try:
-                    entry = resolve_source_entry(vid)
-                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)}
+                    if STREAM_BACKEND == "innertubex":
+                        entry = INNER.resolve(vid, inner_cookie(), fresh=True)
+                        result = {"video_id": vid, "decoded_seconds": entry["decoded_seconds"], "expected_seconds": entry["duration"], "bytes_read": entry["size"], "renewals": 0, "source_strategy": entry["strategy"]}
+                    else:
+                        entry = resolve_source_entry(vid)
+                        result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=256 * 1024)}
                     LOG.info("full_audio_validated video_id=%s decoded=%s expected=%s renewals=%s", vid, result["decoded_seconds"], result["expected_seconds"], result["renewals"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
             elif path == "/api/probe":
                 vid = checked_video_id((args.get("video_id") or [""])[0])
                 started = time.monotonic()
+                if STREAM_BACKEND == "innertubex":
+                    entry = INNER.resolve(vid, inner_cookie())
+                    return self.json_reply(200, {"video_id": vid, "source_strategy": entry["strategy"], "bytes_received": entry["size"], "decoded_seconds": entry["decoded_seconds"], "elapsed_ms": int((time.monotonic()-started)*1000)})
                 url, headers = resolve_source(vid)
                 safe_headers = {k: v for k, v in headers.items()
                                 if isinstance(v, str) and "\r" not in v and "\n" not in v}
@@ -718,6 +754,7 @@ class Handler(BaseHTTPRequestHandler):
                     PLAYER.catalog = new_catalog
                     SOURCE_EPOCH += 1
                     SOURCE_CACHE.clear()
+                    INNER.clear()
                     with WARM_LOCK:
                         WARM_PENDING.clear()
                         WARM_LAST.clear()
@@ -741,10 +778,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("No YouTube Music songs match the query")
                     track, selected_by_search = results[0], True
                 # Warm the short-lived audio URL before instructing the Cast receiver.
-                resolve_source(track["video_id"])
+                source_entry = resolve_source_entry(track["video_id"])
                 if not isinstance(track.get("duration_seconds"), int):
-                    with SOURCE_LOCK:
-                        metadata_duration = SOURCE_CACHE.get(track["video_id"], {}).get("duration")
+                    metadata_duration = source_entry.get("duration")
                     if isinstance(metadata_duration, (int, float)) and metadata_duration > 0:
                         track["duration_seconds"] = round(metadata_duration)
                 result = PLAYER.start(track, radio=bool(body.get("radio", False)))
@@ -835,10 +871,15 @@ class Handler(BaseHTTPRequestHandler):
         report = {}
         stream_complete = False
         try:
-            entry = resolve_source_entry(vid)
-            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=256 * 1024)
-            local_url = relay.__enter__()
-            command = input_args(local_url, {}, start)
+            if STREAM_BACKEND == "innertubex":
+                relay = INNER.lease(vid, inner_cookie())
+                entry = relay.__enter__()
+                command = input_args(entry["path"], {}, start)
+            else:
+                entry = resolve_source_entry(vid)
+                relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=256 * 1024)
+                local_url = relay.__enter__()
+                command = input_args(local_url, {}, start)
             command += ["-xerror", "-loglevel", "error"] + AUDIO_LEVEL.filter_args()
             command.extend(["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3",
                             "-flush_packets", "1", "pipe:1"])
@@ -911,6 +952,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.2.51 player_client=%s player=%s",
-             CLIENT, PLAYER.entity_id)
+    LOG.info("server_started version=0.3.0 player_client=%s player=%s stream_backend=%s",
+             CLIENT, PLAYER.entity_id, STREAM_BACKEND)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
