@@ -274,7 +274,30 @@ class Catalog:
                 raise ValueError("Invalid YTMusic browser credentials: " + str(exc)) from exc
         self.api = YTMusic(auth=auth, language="de", location="AT")
         self.public_api = YTMusic(language="de", location="AT")
+        self.suggestion_api = YTMusic(language="de", location="AT")
+        self.suggestion_lock = threading.Lock()
+        self.suggestion_cache = {}
         LOG.info("catalog_started authenticated=%s", self.authenticated)
+
+    def suggestions(self, query):
+        if not isinstance(query, str):
+            return []
+        query = query.strip()[:150]
+        if len(query) < 2:
+            return []
+        key = query.casefold()
+        with self.suggestion_lock:
+            now = time.monotonic()
+            cached = self.suggestion_cache.get(key)
+            if cached and now - cached[0] < 180:
+                return list(cached[1])
+            rows = self.suggestion_api.get_search_suggestions(query)
+            result = list(dict.fromkeys(s.strip()[:150] for s in rows
+                           if isinstance(s, str) and s.strip()))[:8]
+            if len(self.suggestion_cache) >= 100:
+                self.suggestion_cache.pop(next(iter(self.suggestion_cache)))
+            self.suggestion_cache[key] = (now, result)
+            return result
 
     def search(self, query, kind="songs", limit=10):
         if not isinstance(query, str) or not (1 <= len(query.strip()) <= 150):
