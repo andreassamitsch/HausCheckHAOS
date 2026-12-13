@@ -112,5 +112,61 @@ class QueueSessionTests(unittest.TestCase):
         self.assertEqual(self.p.status()["current"]["video_id"], track(2)["video_id"])
 
 
+    def test_prepared_audio_before_receiver_command(self):
+        self.p.prepare_track = Mock(return_value={"duration": 180})
+        s = self.p.start(track(1), [track(2)])
+        self.assertTrue(s["audio_preparing"])
+        self.assertEqual(s["cast_state"], "starting")
+        self.p._service.assert_not_called()
+        self.p.resume()
+        self.p._service.assert_not_called()
+        self.p._prepare_loop()
+        self.p.prepare_track.assert_called_once_with(track(1)["video_id"])
+        self.p._service.assert_called_once()
+        self.assertFalse(self.p.status()["audio_preparing"])
+
+    def test_stop_during_prepare_never_starts_receiver(self):
+        def prepare(vid):
+            self.p.stop()
+            return {"duration": 180}
+        self.p.prepare_track = prepare
+        self.p.start(track(1), [track(2)])
+        self.p._prepare_loop()
+        self.assertEqual([x.args[0] for x in self.p._service.call_args_list], ["media_stop"])
+        self.assertEqual(self.p.status()["cast_state"], "stopped")
+        self.assertFalse(self.p.status()["audio_preparing"])
+
+    def test_new_request_supersedes_stale_preparation(self):
+        calls = []
+        def prepare(vid):
+            calls.append(vid)
+            if vid == track(1)["video_id"]:
+                self.p.next()
+            return {"duration": 180}
+        self.p.prepare_track = prepare
+        self.p.start(track(1), [track(2)])
+        self.p._prepare_loop()
+        self.assertEqual(calls, [track(1)["video_id"], track(2)["video_id"]])
+        self.p._service.assert_called_once()
+        self.assertIn(track(2)["video_id"], self.p._service.call_args.args[1]["media_content_id"])
+
+    def test_prepare_failure_is_visible_without_cast(self):
+        self.p.prepare_track = Mock(side_effect=RuntimeError("test"))
+        self.p.start(track(1))
+        self.p._prepare_loop()
+        self.p._service.assert_not_called()
+        self.assertEqual(self.p.status()["cast_state"], "stopped")
+        self.assertTrue(self.p.status()["last_error"])
+
+    def test_seek_prepares_before_cast_and_retains_offset(self):
+        self.p.prepare_track = Mock(return_value={"duration": 180})
+        self.p.start(track(1))
+        self.p._prepare_loop()
+        self.p._service.reset_mock()
+        self.p.seek(65)
+        self.p._service.assert_not_called()
+        self.p._prepare_loop()
+        self.assertIn("offset=65", self.p._service.call_args.args[1]["media_content_id"])
+
 if __name__ == "__main__":
     unittest.main()
