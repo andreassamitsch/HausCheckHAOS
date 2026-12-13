@@ -74,4 +74,52 @@ class AudioLevelTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=1)
 
+    def test_relay_renews_at_exact_offset_and_rejects_changed_length(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        from urllib.request import urlopen
+        from http.client import IncompleteRead
+        from audio_level import audio_input
+        payload = b"0123456789" * 80000
+        seen = []
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                lo, hi = map(int, self.headers["Range"][6:].split("-"))
+                seen.append((self.path, lo))
+                if self.path == "/old" and lo >= 256*1024:
+                    self.send_error(403)
+                    return
+                size = len(payload) + (1 if self.path == "/different" else 0)
+                hi = min(hi, size-1)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {lo}-{hi}/{size}")
+                self.send_header("Content-Length", str(hi-lo+1))
+                self.end_headers()
+                self.wfile.write((payload+b"x")[lo:hi+1])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        root = f"http://127.0.0.1:{server.server_port}"
+        try:
+            report = {}
+            with audio_input(root+"/old", {}, renew=lambda url, size: (root+"/new", {}), source_size=len(payload), report=report) as local:
+                with urlopen(local, timeout=5) as response:
+                    self.assertEqual(response.read(), payload)
+            self.assertEqual(report["renewals"], 1)
+            self.assertFalse(report["failed"])
+            self.assertIn(("/new", 256*1024), seen)
+            report = {}
+            with audio_input(root+"/old", {}, renew=lambda url, size: (root+"/different", {}), source_size=len(payload), report=report) as local:
+                with urlopen(local, timeout=5) as response:
+                    with self.assertRaises(IncompleteRead):
+                        response.read()
+            self.assertTrue(report["failed"])
+            self.assertEqual(report["failure_offset"], 256*1024)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=1)
+
 if __name__ == "__main__": unittest.main()
