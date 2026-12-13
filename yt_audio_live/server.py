@@ -22,7 +22,7 @@ import yt_dlp
 from music_catalog import Catalog, checked_video_id, checked_playlist_id
 from playback import Playback
 from audio_level import AudioLevel, measure, input_args, audio_input, validate_full_audio
-from inner_backend import InnerTubeBackend
+from inner_backend import InnerTubeBackend, progressive_input_args, feed_progressive
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("yt_audio_live")
@@ -567,7 +567,7 @@ def warm_inner(vids):
                     WARM_LAST.pop(candidate, None)
                 return
             # Never enqueue behind a foreground capture; cached leases stay free.
-            if INNER.resolve(candidate, inner_cookie(), background=True) is None:
+            if INNER.prepare(candidate, inner_cookie(), background=True) is None:
                 with WARM_LOCK:
                     WARM_LAST.pop(candidate, None)
         except Exception as exc:
@@ -580,7 +580,7 @@ def warm_inner(vids):
 
 PLAYER = Playback(CATALOG, sign_url, str(OPTIONS.get(
     "player_entity", "media_player.ultra_slim_soundbar")),
-    prepare_track=resolve_source_entry if STREAM_BACKEND == "innertubex" else None)
+    prepare_track=(lambda vid: INNER.prepare(vid, inner_cookie())) if STREAM_BACKEND == "innertubex" else None)
 
 from yt_mqtt import MusicMqttBridge
 MUSIC_BRIDGE = MusicMqttBridge(lambda: CATALOG, PLAYER,
@@ -641,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         args = parse_qs(parsed.query)
         if path == "/health":
-            return self.json_reply(200, {"ok": True, "version": "0.3.0", "stream_backend": STREAM_BACKEND,
+            return self.json_reply(200, {"ok": True, "version": "0.3.2", "stream_backend": STREAM_BACKEND,
                                          "player_client": CLIENT,
                                          "api_auth": True})
         stream = VIDEO_RE.fullmatch(path)
@@ -721,6 +721,47 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result = {"video_id": vid, **validate_native_audio(vid)}
                     LOG.info("native_audio_validated video_id=%s decoded=%s", vid, result["decoded_seconds"])
+                finally:
+                    LEVEL_PROBE_SLOT.release()
+            elif path == "/api/validate-progressive":
+                vid = checked_video_id((args.get("video_id") or [""])[0])
+                if not LEVEL_PROBE_SLOT.acquire(blocking=False):
+                    return self.json_reply(429, {"error": "measurement already running"})
+                try:
+                    started = time.monotonic()
+                    report = {}
+                    stop = threading.Event()
+                    with INNER.stream_lease(vid, inner_cookie(), fresh=True) as entry:
+                        buffer_ms = round((time.monotonic()-started)*1000)
+                        command = progressive_input_args() + ["-xerror", "-loglevel", "error"] + AUDIO_LEVEL.filter_args()
+                        command += ["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "-flush_packets", "1", "pipe:1"]
+                        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+                        feeder = threading.Thread(target=feed_progressive, args=(entry, proc.stdin, report, stop), daemon=True)
+                        feeder.start()
+                        count = 0
+                        first_ms = None
+                        try:
+                            while True:
+                                data = proc.stdout.read(8192)
+                                if not data:
+                                    break
+                                count += len(data)
+                                if first_ms is None and count >= 1024:
+                                    first_ms = round((time.monotonic()-started)*1000)
+                            proc.wait(timeout=5)
+                            feeder.join(timeout=2)
+                            decoded = count / 16000
+                            if proc.returncode or report.get("failed") or not report.get("input_complete") or abs(decoded-entry["duration"]) > 3:
+                                raise RuntimeError("Progressive stream incomplete")
+                            result = {"video_id": vid, "buffer_ms": buffer_ms, "first_mp3_ms": first_ms, "resolved_ms": entry.get("resolved_ms"), "expected_seconds": entry["duration"], "mp3_seconds": round(decoded,2), "total_ms": round((time.monotonic()-started)*1000)}
+                            LOG.info("progressive_test %s", result)
+                        finally:
+                            stop.set()
+                            if proc.poll() is None:
+                                proc.kill()
+                                proc.wait()
+                            feeder.join(timeout=2)
+                            proc.stdout.close()
                 finally:
                     LEVEL_PROBE_SLOT.release()
             elif path == "/api/validate-innertubex":
@@ -915,11 +956,14 @@ class Handler(BaseHTTPRequestHandler):
         relay = None
         report = {}
         stream_complete = False
+        feeder = None
+        feed_stop = threading.Event()
+        inner_entry = None
         try:
             if STREAM_BACKEND == "innertubex":
-                relay = INNER.lease(vid, inner_cookie())
-                entry = relay.__enter__()
-                command = input_args(entry["path"], {}, start)
+                relay = INNER.stream_lease(vid, inner_cookie())
+                inner_entry = relay.__enter__()
+                command = progressive_input_args(start)
             else:
                 entry = resolve_source_entry(vid)
                 relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=256 * 1024)
@@ -929,9 +973,12 @@ class Handler(BaseHTTPRequestHandler):
             command.extend(["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3",
                             "-flush_packets", "1", "pipe:1"])
             LOG.info("stream_audio_gain video_id=%s gain_db=%.1f", vid, AUDIO_LEVEL.gain)
-            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE if inner_entry else subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     bufsize=0)
+            if inner_entry:
+                feeder = threading.Thread(target=feed_progressive, args=(inner_entry, proc.stdin, report, feed_stop), daemon=True)
+                feeder.start()
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
             self.send_header("Transfer-Encoding", "chunked")
@@ -952,7 +999,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 count += len(piece)
             proc.wait(timeout=5)
-            if proc.returncode or report.get("failed") or not count:
+            if feeder:
+                feeder.join(timeout=2)
+            if proc.returncode or report.get("failed") or not count or (inner_entry and not report.get("input_complete")):
                 LOG.warning("stream_incomplete video_id=%s bytes=%d offset=%s", vid, count, report.get("failure_offset"))
                 self.close_connection = True
             else:
@@ -972,6 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             LOG.error("stream_error video_id=%s error=%s", vid, type(exc).__name__)
         finally:
+            feed_stop.set()
             if proc:
                 if proc.poll() is None:
                     proc.terminate()
@@ -989,6 +1039,8 @@ class Handler(BaseHTTPRequestHandler):
                                 re.sub(r"https?://\S+", "[redacted-url]", stderr)[:400])
                 LOG.info("stream_done video_id=%s exit_code=%s complete=%s renewals=%s elapsed_ms=%d",
                          vid, proc.returncode, stream_complete, report.get("renewals"), (time.monotonic()-started)*1000)
+            if feeder:
+                feeder.join(timeout=2)
             if relay is not None:
                 relay.__exit__(None, None, None)
             STREAM_SLOTS.release()
@@ -997,6 +1049,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.3.0 player_client=%s player=%s stream_backend=%s",
+    LOG.info("server_started version=0.3.2 player_client=%s player=%s stream_backend=%s",
              CLIENT, PLAYER.entity_id, STREAM_BACKEND)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
