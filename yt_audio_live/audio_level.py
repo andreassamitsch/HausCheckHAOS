@@ -1,5 +1,10 @@
 """Receiver-free audio level diagnostics and bounded output attenuation."""
 import json
+import logging
+import secrets
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, urlopen
 import math
 import os
 import re
@@ -60,6 +65,116 @@ def input_args(url, headers, start=0):
         args.extend(["-ss", str(start)])
     return args + ["-i", url, "-vn", "-map", "0:a:0"]
 
+@contextmanager
+def audio_input(url, headers):
+    """Expose one source on loopback using bounded upstream byte ranges.
+
+    FFmpeg's own HTTP stack may be refused even when the source's validated
+    Python HTTP request works. Keep seeking possible, with no full-file cache.
+    """
+    token = "/" + secrets.token_urlsafe(24)
+    chunk_size = 256 * 1024
+    safe = {k: v for k, v in headers.items()
+            if isinstance(k, str) and isinstance(v, str)
+            and re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", k)
+            and "\r" not in v and "\n" not in v
+            and k.lower() not in ("range", "host", "connection", "content-length",
+                                  "transfer-encoding", "proxy-authorization")}
+
+    class Relay(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.serve_source(False)
+
+        def do_HEAD(self):
+            self.serve_source(True)
+
+        def serve_source(self, head):
+            if self.path != token:
+                self.send_error(404)
+                return
+            raw_range = self.headers.get("Range")
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", raw_range or "bytes=0-")
+            if not match:
+                self.send_error(416)
+                return
+            pos = int(match[1])
+            requested_end = int(match[2]) if match[2] else None
+            if requested_end is not None and requested_end < pos:
+                self.send_error(416)
+                return
+            sent_headers = False
+            remaining = None
+            try:
+                while remaining is None or remaining > 0:
+                    last = pos + chunk_size - 1
+                    if requested_end is not None:
+                        last = min(last, requested_end)
+                    if remaining is not None:
+                        last = min(last, pos + remaining - 1)
+                    request = Request(url, headers={**safe, "Range": f"bytes={pos}-{last}"})
+                    with urlopen(request, timeout=15) as upstream:
+                        if upstream.status == 206:
+                            cr = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", upstream.headers.get("Content-Range", ""))
+                            if not cr or int(cr[1]) != pos or int(cr[2]) < pos:
+                                raise RuntimeError("Unexpected upstream range")
+                            total = int(cr[3])
+                            available = int(cr[2]) - pos + 1
+                            if int(cr[2]) >= total:
+                                raise RuntimeError("Invalid upstream range")
+                        elif upstream.status == 200 and pos == 0:
+                            total = int(upstream.headers.get("Content-Length", "0"))
+                            available = total
+                        else:
+                            raise RuntimeError("Upstream did not honor range")
+                        if not sent_headers:
+                            end = min(total - 1, requested_end if requested_end is not None else total - 1)
+                            if total <= pos:
+                                self.send_error(416)
+                                return
+                            remaining = end - pos + 1
+                            self.send_response(206 if raw_range else 200)
+                            self.send_header("Content-Type", upstream.headers.get("Content-Type", "application/octet-stream"))
+                            self.send_header("Content-Length", str(remaining))
+                            self.send_header("Accept-Ranges", "bytes")
+                            if raw_range:
+                                self.send_header("Content-Range", f"bytes {pos}-{end}/{total}")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            sent_headers = True
+                            if head:
+                                return
+                        take = min(available, remaining)
+                        while take:
+                            data = upstream.read(min(65536, take))
+                            if not data:
+                                raise RuntimeError("Truncated upstream response")
+                            self.wfile.write(data)
+                            pos += len(data)
+                            remaining -= len(data)
+                            take -= len(data)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                logging.getLogger(__name__).warning("audio_relay_failed type=%s status=%s",
+                                                   type(exc).__name__, getattr(exc, "code", None))
+                if not sent_headers:
+                    self.send_error(502)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads = True
+    thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.1), daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}{token}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=1)
+
+
 def parse_levels(stderr):
     fields = {}
     patterns = {
@@ -75,14 +190,17 @@ def parse_levels(stderr):
     return fields
 
 def measure(url, headers, start, duration):
-    command = input_args(url, headers, start)
-    # No audio output or retained file; just decode a bounded excerpt.
-    command.extend(["-t", str(duration), "-nostats", "-loglevel", "info",
-                    "-af", "ebur128=framelog=verbose,volumedetect",
-                    "-f", "null", "-"])
-    result = subprocess.run(command, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                            timeout=45, check=False)
+    with audio_input(url, headers) as local_url:
+        command = input_args(local_url, {}, start)
+        # No audio output or retained file; just decode a bounded excerpt.
+        command.extend(["-t", str(duration), "-nostats", "-loglevel", "info",
+                        "-af", "ebur128=framelog=verbose,volumedetect",
+                        "-f", "null", "-"])
+        result = subprocess.run(command, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                timeout=45, check=False)
     if result.returncode:
+        error = re.sub(r"https?://\S+", "[redacted-url]", result.stderr.decode("utf-8", "replace"))
+        logging.getLogger(__name__).warning("audio_measure_failed code=%s error=%r", result.returncode, error[-500:])
         raise RuntimeError("Audio level measurement failed")
     return parse_levels(result.stderr.decode("utf-8", "replace"))
