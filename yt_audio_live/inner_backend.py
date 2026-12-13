@@ -37,7 +37,8 @@ class InnerTubeBackend:
         self.ttl = ttl
         self.max_entries = max_entries
         self.lock = threading.RLock()
-        self.capture_lock = threading.Lock()
+        self.capture_lock = threading.BoundedSemaphore(2)
+        self.jobs = {}
         self.epoch = 0
         self.directory = tempfile.TemporaryDirectory(prefix="ha-inner-")
         self.root = Path(self.directory.name)
@@ -67,7 +68,7 @@ class InnerTubeBackend:
             if now - entry["time"] >= self.ttl:
                 self._remove(vid)
 
-    def resolve(self, vid, cookie, *, fresh=False, background=False):
+    def resolve(self, vid, cookie, *, fresh=False, background=False, progress=None):
         if not isinstance(vid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
             raise ValueError("Invalid video id")
         if (not isinstance(cookie, str) or not 1 <= len(cookie) <= 16384
@@ -75,6 +76,8 @@ class InnerTubeBackend:
             raise RuntimeError("Authenticated music session required")
         session = hashlib.sha256(cookie.encode('utf-8')).digest()
         with self.lock:
+            if progress is not None and (progress.epoch != self.epoch or self.session != session):
+                raise RuntimeError("Music session changed")
             if self.session != session:
                 self.clear()
                 self.session = session
@@ -98,6 +101,8 @@ class InnerTubeBackend:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
                     handle.write(cookie)
                 output = Path(tmp) / "audio"
+                if progress is not None:
+                    progress.output = output
                 started = time.monotonic()
                 result = subprocess.run([self.executable, vid, str(auth), str(output)],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -150,3 +155,139 @@ class InnerTubeBackend:
                 leased = Path(tmp) / "audio"
                 os.link(entry["path"], leased)
             yield {**entry, "path": str(leased)}
+
+
+    def _capture(self, vid, cookie, *, fresh=False, background=False):
+        if not isinstance(vid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+            raise ValueError("Invalid video id")
+        if not isinstance(cookie, str) or not 1 <= len(cookie) <= 16384 or any(x in cookie for x in "\r\n\0"):
+            raise RuntimeError("Authenticated music session required")
+        session = hashlib.sha256(cookie.encode("utf-8")).digest()
+        with self.lock:
+            if self.session != session:
+                self.clear()
+                self.session = session
+            self._prune()
+            if not fresh and vid in self.entries:
+                return dict(self.entries[vid]), None
+            key = (self.epoch, vid)
+            if key in self.jobs:
+                return None, self.jobs[key]
+            if background and self.jobs:
+                return None, None
+            if len(self.jobs) >= 2:
+                raise RuntimeError("Audio preparation busy; retry shortly")
+            job = CaptureJob(self.epoch)
+            self.jobs[key] = job
+            def work():
+                try:
+                    job.result = self.resolve(vid, cookie, fresh=fresh, progress=job)
+                except Exception as exc:
+                    job.error = type(exc).__name__
+                finally:
+                    with self.lock:
+                        job.done.set()
+                        self.jobs.pop(key, None)
+            threading.Thread(target=work, daemon=True, name="inner-capture").start()
+            return None, job
+
+    def _await_ready(self, vid, job):
+        deadline = time.monotonic() + 105
+        while time.monotonic() < deadline:
+            with self.lock:
+                if job.epoch != self.epoch:
+                    raise RuntimeError("Music session changed")
+            if job.done.is_set():
+                if job.error or not job.result:
+                    raise RuntimeError("InnerTubeX capture failed")
+                return dict(job.result)
+            output = job.output
+            if output is not None:
+                try:
+                    marker = json.loads(Path(str(output) + ".ready").read_text())
+                    if (marker["video_id"] != vid or not 1 <= marker["duration"] <= 900
+                            or marker["transport"] not in ("sabr", "direct")
+                            or not 0 < marker["initial_bytes"] <= output.stat().st_size <= MAX_BYTES):
+                        raise RuntimeError("Invalid audio readiness marker")
+                    LOG.info("inner_initial_buffer video_id=%s resolved_ms=%s ready_ms=%s bytes=%s",
+                             vid, marker["resolved_ms"], marker["ready_ms"], marker["initial_bytes"])
+                    return {**marker, "path": str(output), "strategy": "innertubex_" + marker["transport"]}
+                except FileNotFoundError:
+                    pass
+            job.done.wait(.05)
+        raise RuntimeError("Initial audio buffer timed out")
+
+    def prepare(self, vid, cookie, *, background=False):
+        entry, job = self._capture(vid, cookie, background=background)
+        if entry is not None:
+            return entry
+        if background:
+            return {"queued": True} if job else None
+        return self._await_ready(vid, job)
+
+    @contextlib.contextmanager
+    def stream_lease(self, vid, cookie, *, fresh=False):
+        entry, job = self._capture(vid, cookie, fresh=fresh)
+        if job is not None:
+            entry = self._await_ready(vid, job)
+        try:
+            reader = open(entry["path"], "rb", buffering=0)
+        except FileNotFoundError:
+            if job is None or not job.done.wait(5) or job.error or not job.result:
+                raise
+            entry = dict(job.result)
+            reader = open(entry["path"], "rb", buffering=0)
+        with reader:
+            yield {**entry, "reader": reader, "job": job}
+
+
+class CaptureJob:
+    def __init__(self, epoch):
+        self.epoch = epoch
+        self.output = None
+        self.result = None
+        self.error = None
+        self.done = threading.Event()
+
+
+def progressive_input_args(start=0):
+    args = ["ffmpeg", "-hide_banner", "-nostdin", "-probesize", "32768",
+            "-analyzeduration", "500000", "-i", "pipe:0"]
+    if start:
+        args += ["-ss", str(start)]
+    return args + ["-vn", "-map", "0:a:0"]
+
+
+def feed_progressive(entry, pipe, report, stop):
+    """Treat temporary EOF on a growing file as waiting, not end of audio."""
+    job = entry["job"]
+    reader = entry["reader"]
+    try:
+        while not stop.is_set():
+            data = reader.read(65536)
+            if data:
+                pipe.write(data)
+                pipe.flush()
+                continue
+            if job is None:
+                report["input_complete"] = True
+                return
+            if job.done.wait(.05):
+                if job.error or not job.result:
+                    report["failed"] = True
+                    return
+                data = reader.read(65536)
+                if data:
+                    pipe.write(data)
+                    pipe.flush()
+                    continue
+                report["input_complete"] = True
+                return
+    except (OSError, ValueError):
+        if not stop.is_set():
+            report["failed"] = True
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
