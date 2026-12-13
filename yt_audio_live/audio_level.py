@@ -2,7 +2,7 @@
 import json
 import logging
 import secrets
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -257,9 +257,10 @@ def parse_levels(stderr):
         fields[key] = float(matches[-1])
     return fields
 
-def measure(url, headers, start, duration, *, renew=None, source_size=None, chunk_size=256 * 1024):
+def measure(url, headers, start, duration, *, renew=None, source_size=None, chunk_size=256 * 1024, local=False):
     report = {}
-    with audio_input(url, headers, renew=renew, source_size=source_size, report=report, chunk_size=chunk_size) as local_url:
+    source = nullcontext(url) if local else audio_input(url, headers, renew=renew, source_size=source_size, report=report, chunk_size=chunk_size)
+    with source as local_url:
         command = input_args(local_url, {}, start)
         # No audio output or retained file; just decode a bounded excerpt.
         command.extend(["-t", str(duration), "-nostats", "-loglevel", "info",

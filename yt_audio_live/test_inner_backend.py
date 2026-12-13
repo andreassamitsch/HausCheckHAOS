@@ -1,0 +1,60 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from inner_backend import InnerTubeBackend, PIN
+
+class InnerBackendTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = InnerTubeBackend(executable="fake", max_entries=1)
+        self.addCleanup(self.backend.directory.cleanup)
+
+    def fake_run(self, args, **kwargs):
+        if args[1] == "--health":
+            return subprocess.CompletedProcess(args, 0, ("innertubex "+PIN+"\n").encode(), b"")
+        self.assertEqual(len(args), 4)
+        self.assertNotIn("SAPISID=secret", args)
+        auth = Path(args[2])
+        self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(auth.read_text(), "SAPISID=secret")
+        output = Path(args[3])
+        output.write_bytes(b"audio")
+        return subprocess.CompletedProcess(args, 0, json.dumps({
+            "video_id": args[1], "duration": 120, "size": 5,
+            "transport": "sabr", "itag": 251}).encode(), b"")
+
+    @patch("inner_backend.decode_duration", return_value=120.0)
+    def test_lease_survives_eviction_and_clear(self, decode):
+        with patch("inner_backend.subprocess.run", side_effect=self.fake_run) as run:
+            self.assertTrue(self.backend.health())
+            with self.backend.lease("abcdefghijk", "SAPISID=secret") as entry:
+                leased = Path(entry["path"])
+                self.assertEqual(leased.read_bytes(), b"audio")
+                self.backend.resolve("abcdefghijk", "SAPISID=secret")
+                self.assertEqual(run.call_count, 2)
+                self.backend.resolve("abcdefghijl", "SAPISID=secret")
+                self.backend.clear()
+                self.assertEqual(leased.read_bytes(), b"audio")
+            self.assertFalse(leased.exists())
+            self.assertFalse(self.backend.entries)
+
+    @patch("inner_backend.decode_duration", side_effect=RuntimeError("short audio"))
+    def test_incomplete_capture_not_cached(self, decode):
+        with patch("inner_backend.subprocess.run", side_effect=self.fake_run):
+            with self.assertRaises(RuntimeError):
+                self.backend.resolve("abcdefghijk", "SAPISID=secret")
+        self.assertFalse(self.backend.entries)
+        self.assertEqual(list(self.backend.root.iterdir()), [])
+
+    def test_no_anonymous_or_invalid_session(self):
+        with patch("inner_backend.subprocess.run") as run:
+            with self.assertRaises(RuntimeError):
+                self.backend.resolve("abcdefghijk", "")
+            with self.assertRaises(RuntimeError):
+                self.backend.resolve("abcdefghijk", "a=b\nc=d")
+            run.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()
