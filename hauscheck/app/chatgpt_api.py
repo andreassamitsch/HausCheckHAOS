@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 
+from app.house_manage import HouseLocation, researched_location, save_researched_location
 from app.storage import (
     PROJECTS_DIR,
     get_house,
@@ -58,6 +59,7 @@ def public_house(house: dict[str, Any]) -> dict[str, Any]:
         "status": house.get("status"),
         "location_text": house.get("location_text"),
         "address_status": house.get("address_status"),
+        "researched_location": researched_location(house),
         "price_eur": house.get("price_eur"),
         "living_area_m2": house.get("living_area_m2"),
         "plot_area_m2": house.get("plot_area_m2"),
@@ -349,6 +351,11 @@ def register_chatgpt_api(app: FastAPI) -> None:
             return get_house_tool(house_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.put("/api/chatgpt/houses/{house_id}/location")
+    async def api_house_location(request: Request, house_id: str, location: HouseLocation) -> dict[str, Any]:
+        check_api_auth(request)
+        return {"house_id": house_id, "researched_location": save_researched_location(house_id, location)}
 
     @app.get("/api/chatgpt/search-profiles")
     async def api_search_profiles(request: Request) -> dict[str, Any]:

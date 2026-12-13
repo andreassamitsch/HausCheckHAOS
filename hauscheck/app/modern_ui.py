@@ -15,7 +15,7 @@ import app.product_ui as product_ui
 import app.search_automation_ui as search_automation_ui
 import app.search_lifecycle_ui as search_lifecycle_ui
 from app.github_auto_export import auto_export_house_to_github
-from app.house_manage import clean_float, clean_int, clean_text, update_house_details
+from app.house_manage import clean_float, clean_int, clean_text, house_location_form, update_house_details
 from app.house_merge import preview_for_dashboard, set_preview_media
 from app.pipeline_status import get_pipeline_status, set_pipeline_stage
 from app.search_automation import update_profile_automation
@@ -721,10 +721,11 @@ def register_modern_ui(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="Hausakte nicht gefunden")
         body = f"""
         <div class="page-heading"><div><h1>Hausakte bearbeiten</h1><p>Manuell korrigierte Werte bleiben bis zur nächsten Aktualisierung erhalten.</p></div><a class="button ghost" href="../{esc(house_id)}">{icon('back')} Zurück</a></div>
+        {house_location_form(house)}
         <div class="card">
           <form method="post" action="" data-loading="Hausakte wird gespeichert …">
             <label>Titel</label><input name="title" value="{esc(house.get('title'))}">
-            <label>Adresse / Lage</label><input name="location_text" value="{esc(house.get('location_text'))}">
+            <label>Ortsangabe im Inserat</label><input name="location_text" value="{esc(house.get('location_text'))}">
             <label>Adressstatus</label><select name="address_status"><option value="unknown" {'selected' if house.get('address_status') == 'unknown' else ''}>unbekannt</option><option value="municipality_only" {'selected' if house.get('address_status') == 'municipality_only' else ''}>nur Ort/Gemeinde</option><option value="hint" {'selected' if house.get('address_status') == 'hint' else ''}>Adresshinweis</option><option value="exact" {'selected' if house.get('address_status') == 'exact' else ''}>genaue Adresse</option></select>
             <div class="grid"><div><label>Preis €</label><input name="price_eur" type="number" value="{esc(house.get('price_eur'))}"></div><div><label>Wohnfläche m²</label><input name="living_area_m2" type="number" step="0.1" value="{esc(house.get('living_area_m2'))}"></div><div><label>Grundstück m²</label><input name="plot_area_m2" type="number" step="0.1" value="{esc(house.get('plot_area_m2'))}"></div><div><label>Zimmer</label><input name="rooms" type="number" step="0.1" value="{esc(house.get('rooms'))}"></div><div><label>Baujahr</label><input name="year_built" type="number" value="{esc(house.get('year_built'))}"></div><div><label>HWB</label><input name="energy_hwb" type="number" step="0.1" value="{esc(house.get('energy_hwb'))}"></div><div><label>fGEE</label><input name="energy_fgee" type="number" step="0.01" value="{esc(house.get('energy_fgee'))}"></div><div><label>Heizung</label><input name="heating" value="{esc(house.get('heating'))}"></div></div>
             <input type="hidden" name="preview_image_url" value="{esc(house.get('preview_image_url'))}">

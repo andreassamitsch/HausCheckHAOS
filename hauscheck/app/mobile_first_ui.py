@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse
 
 import app.modern_ui as modern_ui
 import app.product_ui as product_ui
+from app.house_manage import house_location_card
 from app.house_merge import preview_for_dashboard
 from app.pipeline_status import get_pipeline_status
 from app.storage import get_house, list_houses, list_media, list_sources
@@ -525,6 +526,7 @@ def register_mobile_first_ui(app: FastAPI) -> None:
           <a class="button secondary" href="{esc(house_id)}/cover">{modern_ui.icon('image')} Titelbild</a>
           <a class="button secondary" href="{esc(house_id)}/edit">{modern_ui.icon('edit')} Bearbeiten</a>
         </div>
+        {house_location_card(house)}
         {refresh_info}
         <div class="two-column">
           <div>

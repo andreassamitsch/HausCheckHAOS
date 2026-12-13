@@ -552,7 +552,8 @@ def register_expose_review(app: FastAPI) -> None:
             con.execute(
                 """
                 UPDATE houses
-                SET location_text = ?, exact_address = ?, address_status = 'exact', updated_at = ?
+                SET location_text = ?, exact_address = ?, address_status = 'exact',
+                    researched_area = NULL, location_basis = 'Exposé PDF – bestätigt', updated_at = ?
                 WHERE id = ?
                 """,
                 (address, address, timestamp, house_id),
