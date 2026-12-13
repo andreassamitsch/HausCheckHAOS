@@ -1,5 +1,9 @@
 # YouTube Music Live for Home Assistant OS
 
+## Release 0.2.50 – Extractor-defined range size (13 December 2026)
+
+- Use the selected yt-dlp format's advertised HTTP chunk size, bounded to 10 MiB, instead of always splitting into 256 KiB requests. Send identity encoding and cap ranges at the known content length. Retain the bounded compatible-URL renewal and full-track validation of 0.2.49.
+
 ## Release 0.2.49 – Stream recovery and full-track diagnostics (13 December 2026)
 
 - Refresh an interrupted source through the existing authenticated extractor, at most twice. Only the same video, format and byte length can continue in the open decoder. Persistent access errors stop the stream.
