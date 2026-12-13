@@ -15,7 +15,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         fonts-dejavu-core dbus-x11 libcairo2 libpangocairo-1.0-0 libjpeg62-turbo libgif7 \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --disable-pip-version-check \
-       'yt-dlp[default,deno]' 'bgutil-ytdlp-pot-provider==2.0.2' \
+       'yt-dlp[default,deno]==2026.12.12' 'bgutil-ytdlp-pot-provider==2.0.2' \
        'ytmusicapi>=1.12.4,<2' 'aiohttp>=3.9,<4' 'paho-mqtt>=2,<3'
 COPY --from=token-provider-build /usr/local/bin/node /usr/local/bin/node
 COPY --from=token-provider-build /opt/bgutil/server /opt/bgutil/server
