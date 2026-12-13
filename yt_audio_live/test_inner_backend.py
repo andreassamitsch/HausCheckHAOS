@@ -56,5 +56,25 @@ class InnerBackendTests(unittest.TestCase):
                 self.backend.resolve("abcdefghijk", "a=b\nc=d")
             run.assert_not_called()
 
+    @patch("inner_backend.decode_duration", return_value=120.0)
+    def test_cached_track_read_does_not_wait_for_other_capture(self, decode):
+        with patch("inner_backend.subprocess.run", side_effect=self.fake_run):
+            self.backend.resolve("abcdefghijk", "SAPISID=secret")
+            with self.backend.capture_lock:
+                with self.backend.lease("abcdefghijk", "SAPISID=secret") as entry:
+                    self.assertEqual(Path(entry["path"]).read_bytes(), b"audio")
+                self.assertIsNone(self.backend.resolve("abcdefghijl", "SAPISID=secret", background=True))
+
+    @patch("inner_backend.decode_duration", return_value=120.0)
+    def test_logout_during_capture_does_not_publish_old_session(self, decode):
+        def run(args, **kwargs):
+            result = self.fake_run(args, **kwargs)
+            self.backend.clear()
+            return result
+        with patch("inner_backend.subprocess.run", side_effect=run):
+            with self.assertRaises(RuntimeError):
+                self.backend.resolve("abcdefghijk", "SAPISID=secret")
+        self.assertFalse(self.backend.entries)
+
 if __name__ == "__main__":
     unittest.main()
