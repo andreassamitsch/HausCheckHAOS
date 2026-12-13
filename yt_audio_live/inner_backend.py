@@ -61,6 +61,9 @@ class InnerTubeBackend:
                 self._remove(vid)
             self.session = None
             self.epoch += 1
+            for job in self.jobs.values():
+                job.cancel.set()
+            self.jobs.clear()
 
     def _prune(self):
         now = time.monotonic()
@@ -104,9 +107,32 @@ class InnerTubeBackend:
                 if progress is not None:
                     progress.output = output
                 started = time.monotonic()
-                result = subprocess.run([self.executable, vid, str(auth), str(output)],
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, timeout=100, check=False)
+                args = [self.executable, vid, str(auth), str(output)]
+                if progress is None:
+                    result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, timeout=100, check=False)
+                else:
+                    if progress.cancel.is_set():
+                        raise RuntimeError("Audio capture superseded")
+                    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE) as process:
+                        deadline = time.monotonic() + 100
+                        try:
+                            while True:
+                                if progress.cancel.is_set() or time.monotonic() >= deadline:
+                                    raise RuntimeError("Audio capture cancelled or timed out")
+                                try:
+                                    stdout, stderr = process.communicate(timeout=.15)
+                                    result = subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+                                    break
+                                except subprocess.TimeoutExpired:
+                                    continue
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+                                process.communicate()
+                    if progress.cancel.is_set():
+                        raise RuntimeError("Audio capture superseded")
                 if result.returncode:
                     LOG.warning("innertubex_capture_failed video_id=%s code=%s", vid, result.returncode)
                     raise RuntimeError("InnerTubeX media retrieval failed")
@@ -123,8 +149,8 @@ class InnerTubeBackend:
                     raise RuntimeError("Invalid InnerTubeX result") from None
                 decoded = decode_duration(output, duration)
                 with self.lock:
-                    if epoch != self.epoch:
-                        raise RuntimeError("Music session changed during preparation")
+                    if epoch != self.epoch or (progress is not None and progress.cancel.is_set()):
+                        raise RuntimeError("Music session changed or capture superseded")
                     destination = self.root / (vid + ".audio")
                     os.replace(output, destination)
                     os.chmod(destination, 0o600)
@@ -176,7 +202,12 @@ class InnerTubeBackend:
             if background and self.jobs:
                 return None, None
             if len(self.jobs) >= 2:
-                raise RuntimeError("Audio preparation busy; retry shortly")
+                # The newest explicit selection has priority over obsolete captures.
+                # Preserve the most recent other capture until the next stream opens.
+                old_key = next(iter(self.jobs))
+                old_job = self.jobs.pop(old_key)
+                old_job.cancel.set()
+                LOG.info("inner_capture_superseded video_id=%s", old_key[1])
             job = CaptureJob(self.epoch)
             self.jobs[key] = job
             def work():
@@ -187,7 +218,8 @@ class InnerTubeBackend:
                 finally:
                     with self.lock:
                         job.done.set()
-                        self.jobs.pop(key, None)
+                        if self.jobs.get(key) is job:
+                            self.jobs.pop(key, None)
             threading.Thread(target=work, daemon=True, name="inner-capture").start()
             return None, job
 
@@ -195,8 +227,8 @@ class InnerTubeBackend:
         deadline = time.monotonic() + 105
         while time.monotonic() < deadline:
             with self.lock:
-                if job.epoch != self.epoch:
-                    raise RuntimeError("Music session changed")
+                if job.epoch != self.epoch or job.cancel.is_set():
+                    raise RuntimeError("Music session changed or capture superseded")
             if job.done.is_set():
                 if job.error or not job.result:
                     raise RuntimeError("InnerTubeX capture failed")
@@ -248,6 +280,7 @@ class CaptureJob:
         self.result = None
         self.error = None
         self.done = threading.Event()
+        self.cancel = threading.Event()
 
 
 def progressive_input_args(start=0):
