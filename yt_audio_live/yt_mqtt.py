@@ -327,6 +327,7 @@ class MusicMqttBridge:
           "media_position_updated_at":current.get("media_position_updated_at"),
           "queue_length":current.get("queue_length",0),
           "player_state":current.get("cast_state"),
+          "audio_preparing":current.get("audio_preparing",False),
           "selected_output":current.get("player_entity"),
           "radio_enabled":current.get("radio_enabled",False),
           "auto_continue_enabled":current.get("auto_continue_enabled",True),
@@ -337,7 +338,7 @@ class MusicMqttBridge:
           "playlists":info["playlists"][:65],
           "list_playlist_id":info["list_playlist_id"],
           "list_title":info["list_title"],"list_tracks":info["list_tracks"][:40],
-          "last_error":info["last_error"],
+          "last_error":current.get("last_error") or info["last_error"],
           "last_action":info["last_action"],
           "last_command_at":info["last_command_at"]
         }
