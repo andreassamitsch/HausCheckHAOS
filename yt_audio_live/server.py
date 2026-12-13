@@ -566,15 +566,10 @@ def warm_inner(vids):
                 with WARM_LOCK:
                     WARM_LAST.pop(candidate, None)
                 return
-            # Never enqueue behind an active foreground preparation.
-            if not INNER.lock.acquire(blocking=False):
+            # Never enqueue behind a foreground capture; cached leases stay free.
+            if INNER.resolve(candidate, inner_cookie(), background=True) is None:
                 with WARM_LOCK:
                     WARM_LAST.pop(candidate, None)
-                return
-            try:
-                INNER.resolve(candidate, inner_cookie())
-            finally:
-                INNER.lock.release()
         except Exception as exc:
             LOG.info("inner_prefetch_skipped video_id=%s type=%s", candidate, type(exc).__name__)
         finally:
