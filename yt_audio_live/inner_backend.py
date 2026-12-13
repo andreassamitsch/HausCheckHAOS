@@ -32,11 +32,13 @@ def decode_duration(path, expected):
 
 class InnerTubeBackend:
     def __init__(self, executable="/opt/ha-innertubex/bin/ha-innertubex",
-                 ttl=300, max_entries=4):
+                 ttl=900, max_entries=4):
         self.executable = executable
         self.ttl = ttl
         self.max_entries = max_entries
         self.lock = threading.RLock()
+        self.capture_lock = threading.Lock()
+        self.epoch = 0
         self.directory = tempfile.TemporaryDirectory(prefix="ha-inner-")
         self.root = Path(self.directory.name)
         self.entries = {}
@@ -57,6 +59,7 @@ class InnerTubeBackend:
             for vid in list(self.entries):
                 self._remove(vid)
             self.session = None
+            self.epoch += 1
 
     def _prune(self):
         now = time.monotonic()
@@ -64,23 +67,31 @@ class InnerTubeBackend:
             if now - entry["time"] >= self.ttl:
                 self._remove(vid)
 
-    def resolve(self, vid, cookie, *, fresh=False):
+    def resolve(self, vid, cookie, *, fresh=False, background=False):
         if not isinstance(vid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
             raise ValueError("Invalid video id")
         if (not isinstance(cookie, str) or not 1 <= len(cookie) <= 16384
                 or any(c in cookie for c in "\r\n\0")):
             raise RuntimeError("Authenticated music session required")
-        # No cookie or signed media URL on command line or in the logs.
+        session = hashlib.sha256(cookie.encode('utf-8')).digest()
         with self.lock:
-            session = hashlib.sha256(cookie.encode('utf-8')).digest()
             if self.session != session:
                 self.clear()
                 self.session = session
+            epoch = self.epoch
             self._prune()
-            if fresh:
-                self._remove(vid)
-            if vid in self.entries:
+            if not fresh and vid in self.entries:
                 return dict(self.entries[vid])
+        # Serialize network captures, not cached reads or active Cast leases.
+        if not self.capture_lock.acquire(blocking=not background):
+            return None
+        try:
+            with self.lock:
+                if epoch != self.epoch:
+                    raise RuntimeError("Music session changed during preparation")
+                self._prune()
+                if not fresh and vid in self.entries:
+                    return dict(self.entries[vid])
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 auth = Path(tmp) / "cookie"
                 fd = os.open(auth, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
@@ -92,7 +103,6 @@ class InnerTubeBackend:
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, timeout=100, check=False)
                 if result.returncode:
-                    # Child only emits a fixed exception class; don't trust arbitrary stderr.
                     LOG.warning("innertubex_capture_failed video_id=%s code=%s", vid, result.returncode)
                     raise RuntimeError("InnerTubeX media retrieval failed")
                 try:
@@ -107,26 +117,36 @@ class InnerTubeBackend:
                 except (ValueError, KeyError, TypeError, IndexError, OSError):
                     raise RuntimeError("Invalid InnerTubeX result") from None
                 decoded = decode_duration(output, duration)
-                destination = self.root / (vid + ".audio")
-                os.replace(output, destination)
-                os.chmod(destination, 0o600)
-                entry = {"path": str(destination), "duration": duration,
-                         "decoded_seconds": decoded, "size": size,
-                         "strategy": "innertubex_" + metadata["transport"],
-                         "format": str(metadata["itag"]), "time": time.monotonic()}
-                self.entries[vid] = entry
-                while len(self.entries) > self.max_entries:
-                    self._remove(next(iter(self.entries)))
+                with self.lock:
+                    if epoch != self.epoch:
+                        raise RuntimeError("Music session changed during preparation")
+                    destination = self.root / (vid + ".audio")
+                    os.replace(output, destination)
+                    os.chmod(destination, 0o600)
+                    entry = {"path": str(destination), "duration": duration,
+                             "decoded_seconds": decoded, "size": size,
+                             "strategy": "innertubex_" + metadata["transport"],
+                             "format": str(metadata["itag"]), "time": time.monotonic()}
+                    self.entries.pop(vid, None)
+                    self.entries[vid] = entry
+                    while len(self.entries) > self.max_entries:
+                        self._remove(next(iter(self.entries)))
                 LOG.info("innertubex_ready video_id=%s transport=%s bytes=%s decoded=%.2f elapsed_ms=%d",
                          vid, metadata["transport"], size, decoded, (time.monotonic()-started)*1000)
                 return dict(entry)
+        finally:
+            self.capture_lock.release()
 
     @contextlib.contextmanager
     def lease(self, vid, cookie, *, fresh=False):
         # A hard link keeps an in-use file available even during eviction or logout.
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            entry = self.resolve(vid, cookie, fresh=fresh)
             with self.lock:
-                entry = self.resolve(vid, cookie, fresh=fresh)
+                # A session change or eviction in this tiny window fails closed.
+                if (self.session != hashlib.sha256(cookie.encode("utf-8")).digest()
+                        or self.entries.get(vid) != entry):
+                    raise RuntimeError("Prepared track expired before playback")
                 leased = Path(tmp) / "audio"
                 os.link(entry["path"], leased)
             yield {**entry, "path": str(leased)}
