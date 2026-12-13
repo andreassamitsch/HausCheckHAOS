@@ -334,6 +334,7 @@ def _extract_source(vid, cookiefile, warm_only=False, expected_format=None, expe
                 "url": url, "headers": headers, "duration": info.get("duration"),
                 "strategy": label, "time": time.monotonic(),
                 "format": info.get("format_id"), "size": size,
+                "chunk_size": (info.get("downloader_options") or {}).get("http_chunk_size") or 256 * 1024,
             }
             LOG.info("source_resolved video_id=%s strategy=%s format=%s elapsed_ms=%d",
                      vid, label, info.get("format_id"),
@@ -595,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     entry = resolve_source_entry(vid)
                     result = {"video_id": vid, "start_seconds": start,
-                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"))}
+                              "duration_seconds": duration, **measure(entry["url"], entry["headers"], start, duration, renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=entry.get("chunk_size", 256 * 1024))}
                     LOG.info("audio_level_measured video_id=%s rms_dbfs=%.1f lufs=%.1f peak_dbfs=%.1f",
                              vid, result["rms_dbfs"], result["integrated_lufs"], result["peak_dbfs"])
                 finally:
@@ -606,7 +607,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json_reply(429, {"error": "measurement already running"})
                 try:
                     entry = resolve_source_entry(vid)
-                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"))}
+                    result = {"video_id": vid, **validate_full_audio(entry["url"], entry["headers"], entry.get("duration"), renew=renewal_for(vid, entry), source_size=entry.get("size"), chunk_size=entry.get("chunk_size", 256 * 1024))}
                     LOG.info("full_audio_validated video_id=%s decoded=%s expected=%s renewals=%s", vid, result["decoded_seconds"], result["expected_seconds"], result["renewals"])
                 finally:
                     LEVEL_PROBE_SLOT.release()
@@ -775,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         stream_complete = False
         try:
             entry = resolve_source_entry(vid)
-            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report)
+            relay = audio_input(entry["url"], entry["headers"], renew=renewal_for(vid, entry), source_size=entry.get("size"), report=report, chunk_size=entry.get("chunk_size", 256 * 1024))
             local_url = relay.__enter__()
             command = input_args(local_url, {}, start)
             command += ["-xerror", "-loglevel", "error"] + AUDIO_LEVEL.filter_args()
@@ -850,6 +851,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.2.49 player_client=%s player=%s",
+    LOG.info("server_started version=0.2.50 player_client=%s player=%s",
              CLIENT, PLAYER.entity_id)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
