@@ -67,14 +67,14 @@ def input_args(url, headers, start=0):
     return args + ["-i", url, "-vn", "-map", "0:a:0"]
 
 @contextmanager
-def audio_input(url, headers, *, renew=None, source_size=None, report=None):
+def audio_input(url, headers, *, renew=None, source_size=None, report=None, chunk_size=256 * 1024):
     """Serve a bounded, seekable stream; refresh an expired source at most twice.
 
     A replacement must have been validated by the resolver as the same media
     and representation. Verify byte length on every upstream response.
     """
     token = "/" + secrets.token_urlsafe(24)
-    chunk_size = 256 * 1024
+    chunk_size = max(64 * 1024, min(10 * 1024 * 1024, int(chunk_size)))
     report = report if report is not None else {}
     report.update(failed=False, renewals=0, bytes=0)
     lock = threading.RLock()
@@ -98,7 +98,7 @@ def audio_input(url, headers, *, renew=None, source_size=None, report=None):
                 source, hdr, generation = current
             try:
                 return urlopen(Request(source, headers={**safe_headers(hdr),
-                                "Range": f"bytes={pos}-{last}"}), timeout=12)
+                                "Accept-Encoding": "identity", "Range": f"bytes={pos}-{last}"}), timeout=12)
             except HTTPError as exc:
                 status = exc.code
                 exc.close()
@@ -162,6 +162,9 @@ def audio_input(url, headers, *, renew=None, source_size=None, report=None):
             try:
                 while (remaining is None or remaining > 0) and not cancelled.is_set():
                     last = pos + chunk_size - 1
+                    with lock:
+                        if known_size[0]:
+                            last = min(last, known_size[0] - 1)
                     if requested_end is not None:
                         last = min(last, requested_end)
                     if remaining is not None:
@@ -254,9 +257,9 @@ def parse_levels(stderr):
         fields[key] = float(matches[-1])
     return fields
 
-def measure(url, headers, start, duration, *, renew=None, source_size=None):
+def measure(url, headers, start, duration, *, renew=None, source_size=None, chunk_size=256 * 1024):
     report = {}
-    with audio_input(url, headers, renew=renew, source_size=source_size, report=report) as local_url:
+    with audio_input(url, headers, renew=renew, source_size=source_size, report=report, chunk_size=chunk_size) as local_url:
         command = input_args(local_url, {}, start)
         # No audio output or retained file; just decode a bounded excerpt.
         command.extend(["-t", str(duration), "-nostats", "-loglevel", "info",
@@ -271,12 +274,12 @@ def measure(url, headers, start, duration, *, renew=None, source_size=None):
         raise RuntimeError("Audio level measurement failed")
     return parse_levels(result.stderr.decode("utf-8", "replace"))
 
-def validate_full_audio(url, headers, expected_duration, *, renew=None, source_size=None):
+def validate_full_audio(url, headers, expected_duration, *, renew=None, source_size=None, chunk_size=256 * 1024):
     """Decode a whole bounded track without playing it or saving audio."""
     if not isinstance(expected_duration, (int, float)) or not 1 <= expected_duration <= 900:
         raise ValueError("Full test requires a known track length of at most 15 minutes")
     report = {}
-    with audio_input(url, headers, renew=renew, source_size=source_size, report=report) as local_url:
+    with audio_input(url, headers, renew=renew, source_size=source_size, report=report, chunk_size=chunk_size) as local_url:
         command = input_args(local_url, {}) + ["-xerror", "-loglevel", "error", "-nostats",
                    "-progress", "pipe:1", "-f", "null", "-"]
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
