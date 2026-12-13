@@ -106,5 +106,22 @@ class InnerBackendTests(unittest.TestCase):
         self.assertEqual(sink.getvalue(), b"firstsecond")
         self.assertTrue(report["input_complete"])
 
+    def test_new_selection_supersedes_old_capture_when_slots_full(self):
+        from unittest.mock import patch
+        from inner_backend import CaptureJob
+        import hashlib
+        cookie = "SAPISID=secret"
+        self.backend.session = hashlib.sha256(cookie.encode()).digest()
+        old = CaptureJob(self.backend.epoch)
+        recent = CaptureJob(self.backend.epoch)
+        self.backend.jobs[(self.backend.epoch, "abcdefghijk")] = old
+        self.backend.jobs[(self.backend.epoch, "abcdefghijl")] = recent
+        with patch("inner_backend.threading.Thread"):
+            _, newest = self.backend._capture("abcdefghijm", cookie)
+        self.assertTrue(old.cancel.is_set())
+        self.assertFalse(recent.cancel.is_set())
+        self.assertFalse(newest.cancel.is_set())
+        self.assertEqual(len(self.backend.jobs), 2)
+
 if __name__ == "__main__":
     unittest.main()
