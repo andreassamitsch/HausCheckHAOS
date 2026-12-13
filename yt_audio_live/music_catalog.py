@@ -120,7 +120,17 @@ def rank_song_results(term, shelves, count):
         pop = min(45, max(0, math.log10(max(1, views)) - 3) * 9)
         ranked.append((relevance + match + (pop if match else 0), track))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
-    return [track for _, track in ranked[:count]]
+    distinct = []
+    seen = set()
+    for _, track in ranked:
+        identity = (search_key(track["title"]), search_key(track["artist"]))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        distinct.append(track)
+        if len(distinct) >= count:
+            break
+    return distinct
 
 
 def normalize_track(item):
