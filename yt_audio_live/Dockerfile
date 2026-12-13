@@ -36,9 +36,9 @@ COPY --from=inner-build /src/build/install/ha-innertubex /opt/ha-innertubex
 ENV JAVA_HOME=/opt/java/openjdk
 ENV PATH=/opt/java/openjdk/bin:$PATH
 WORKDIR /app
-COPY inner_backend.py /app/
+COPY inner_backend.py test_inner_backend.py /app/
 COPY server.py music_catalog.py playback.py auth_ui.py mobile_preview.py yt_mqtt.py login_browser.py run.sh /app/
 COPY test_playback_session.py audio_level.py test_audio_level.py /app/
-RUN python -m unittest -q test_playback_session test_audio_level && /opt/ha-innertubex/bin/ha-innertubex --health && chmod +x /app/run.sh
+RUN python -m unittest -q test_playback_session test_audio_level test_inner_backend && /opt/ha-innertubex/bin/ha-innertubex --health && chmod +x /app/run.sh
 EXPOSE 8765 8766
 CMD ["/app/run.sh"]
