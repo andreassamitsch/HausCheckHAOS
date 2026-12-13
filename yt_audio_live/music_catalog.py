@@ -4,6 +4,8 @@ import logging
 import re
 import threading
 import time
+import unicodedata
+import math
 from ytmusicapi import YTMusic, setup
 from ytmusicapi.helpers import get_authorization, initialize_headers
 
@@ -53,6 +55,72 @@ def track_thumbnail(item, vid):
                 if isinstance(url, str) and url.startswith("https://") and len(url) < 1024:
                     return url
     return "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"
+
+
+def search_key(value):
+    value = unicodedata.normalize("NFKD", str(value or "").casefold())
+    return " ".join(re.findall(r"\w+", "".join(ch for ch in value if not unicodedata.combining(ch))))
+
+
+def view_count(value):
+    if isinstance(value, (int, float)):
+        return max(0, value)
+    value = str(value or "").lower().strip()
+    match = re.search(r"(\d+(?:[.,]\d+)?)\s*(mrd|mio|tsd|[kmb])?\b", value)
+    if not match:
+        return 0
+    number, unit = match.groups()
+    if unit:
+        return float(number.replace(",", ".")) * {"k": 1e3, "tsd": 1e3, "m": 1e6, "mio": 1e6, "b": 1e9, "mrd": 1e9}[unit]
+    return int(re.sub(r"\D", "", number) or 0)
+
+
+def rank_song_results(term, shelves, count):
+    """Combine the provider's general relevance, song shelf and popularity."""
+    q = search_key(term)
+    items = {}
+    popularity = {}
+    for source, rows in shelves:
+        for index, raw in enumerate(rows):
+            if not isinstance(raw, dict):
+                continue
+            track = normalize_track(raw)
+            if not track:
+                continue
+            title, artist = search_key(track["title"]), search_key(track["artist"])
+            identity = (title, artist)
+            views = view_count(raw.get("views") or raw.get("viewCount"))
+            popularity[identity] = max(popularity.get(identity, 0), views)
+            if source == "videos":
+                continue
+            relevance = {"general": 38, "public": 42, "songs": 24}.get(source, 15) / (1 + index * .15)
+            if str(raw.get("category") or "").casefold() in ("top result", "top-ergebnis", "top resultate", "top result"):
+                relevance += 15
+            existing = items.get(track["video_id"])
+            if existing is None:
+                items[track["video_id"]] = (track, relevance, {source})
+            else:
+                old, score, sources = existing
+                if source not in sources:
+                    items[track["video_id"]] = (old, max(score, relevance) + min(score, relevance) * .22, sources | {source})
+    ranked = []
+    for track, relevance, _ in items.values():
+        title, artist = search_key(track["title"]), search_key(track["artist"])
+        if title == q:
+            match = 24
+        elif title.startswith(q + " "):
+            match = 18
+        elif all(word in (title + " " + artist).split() for word in q.split()):
+            match = 10
+        else:
+            match = 0
+        views = popularity.get((title, artist), 0)
+        # Popular recordings should beat obscure covers with similar names,
+        # without outranking clearly unrelated search matches.
+        pop = min(45, max(0, math.log10(max(1, views)) - 3) * 9)
+        ranked.append((relevance + match + (pop if match else 0), track))
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return [track for _, track in ranked[:count]]
 
 
 def normalize_track(item):
@@ -195,6 +263,7 @@ class Catalog:
             except (ValueError, TypeError) as exc:
                 raise ValueError("Invalid YTMusic browser credentials: " + str(exc)) from exc
         self.api = YTMusic(auth=auth, language="de", location="AT")
+        self.public_api = YTMusic(language="de", location="AT")
         LOG.info("catalog_started authenticated=%s", self.authenticated)
 
     def search(self, query, kind="songs", limit=10):
@@ -207,23 +276,23 @@ class Catalog:
         count = max(1, min(int(limit), 30))
         with self.lock:
             search_kind = "songs" if kind == "radios" else kind
-            raw = self.api.search(term, filter=search_kind, limit=count)
-        normalize = (normalize_playlist if "playlist" in kind
-                     else normalize_track)
-        tracks = [t for r in raw if (t := normalize(r)) is not None][:count]
-        if kind == "songs" and not tracks:
-            # An empty filtered shelf can still have songs in the main search.
-            with self.lock:
-                mixed = self.api.search(term, limit=count)
-            tracks = [t for r in mixed if isinstance(r, dict) and r.get("resultType") == "song"
-                      and (t := normalize_track(r)) is not None][:count]
-            LOG.info("song_search_fallback kind=mixed_songs count=%d", len(tracks))
-            if not tracks:
-                with self.lock:
-                    videos = self.api.search(term, filter="videos", limit=count)
-                tracks = [t for r in videos if (t := normalize_track(r)) is not None][:count]
-                LOG.info("song_search_fallback kind=videos count=%d", len(tracks))
-        return tracks
+            raw = self.api.search(term, filter=search_kind, limit=max(count, 20) if kind == "songs" else count)
+            if kind == "songs":
+                shelves = [("songs", raw)]
+                for source, api, filter_name in (("general", self.api, None), ("public", self.public_api, None), ("videos", self.public_api, "videos")):
+                    try:
+                        rows = api.search(term, filter=filter_name, limit=20)
+                        if source != "videos":
+                            rows = [r for r in rows if r.get("resultType") in ("song", "video")]
+                        shelves.append((source, rows))
+                    except Exception as exc:
+                        LOG.info("search_shelf_unavailable source=%s type=%s", source, type(exc).__name__)
+                tracks = rank_song_results(term, shelves, count)
+                if tracks:
+                    return tracks
+                raw = self.api.search(term, filter="videos", limit=count)
+        normalize = normalize_playlist if "playlist" in kind else normalize_track
+        return [t for r in raw if (t := normalize(r)) is not None][:count]
 
     def playlist(self, playlist_id, limit=100):
         checked_playlist_id(playlist_id)
