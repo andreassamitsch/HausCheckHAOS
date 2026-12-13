@@ -21,7 +21,7 @@ from pathlib import Path
 import yt_dlp
 from music_catalog import Catalog, checked_video_id, checked_playlist_id
 from playback import Playback
-from audio_level import AudioLevel, measure, input_args
+from audio_level import AudioLevel, measure, input_args, audio_input
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("yt_audio_live")
@@ -727,9 +727,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_reply(429, {"error": "too many simultaneous streams"})
         started = time.monotonic()
         proc = None
+        relay = None
         try:
             source, source_headers = resolve_source(vid)
-            command = input_args(source, source_headers, start)
+            relay = audio_input(source, source_headers)
+            local_url = relay.__enter__()
+            command = input_args(local_url, {}, start)
             command += ["-loglevel", "error"] + AUDIO_LEVEL.filter_args()
             command.extend(["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3",
                             "-flush_packets", "1", "pipe:1"])
@@ -788,12 +791,14 @@ class Handler(BaseHTTPRequestHandler):
                                 re.sub(r"https?://\S+", "[redacted-url]", stderr)[:400])
                 LOG.info("stream_done video_id=%s exit_code=%s elapsed_ms=%d",
                          vid, proc.returncode, (time.monotonic()-started)*1000)
+            if relay is not None:
+                relay.__exit__(None, None, None)
             STREAM_SLOTS.release()
 
 
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.2.47 player_client=%s player=%s",
+    LOG.info("server_started version=0.2.48 player_client=%s player=%s",
              CLIENT, PLAYER.entity_id)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
