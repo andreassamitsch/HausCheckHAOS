@@ -651,6 +651,8 @@ class Playback:
         with self.lock:
             if not self.current:
                 raise ValueError("No active song to resume")
+            if self._preparing_generation == self.generation:
+                return self.status()
             reopen = self.last_player_state == "stopped" or self._deferred_seek
             if reopen:
                 track = self.current
@@ -760,7 +762,8 @@ class Playback:
             time.sleep(2.5)
             with self.lock:
                 if (not self.current or self.last_player_state == "stopped"
-                        or self._preparing_generation == self.generation):
+                        or self._preparing_generation == self.generation
+                        or (self._deferred_seek and self.last_player_state == "paused" and not self.playing_seen)):
                     continue
                 generation = self.generation
             try:
