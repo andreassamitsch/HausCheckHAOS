@@ -1,6 +1,6 @@
 name: "YouTube Music Live"
 slug: "yt_audio_live"
-version: "0.3.2"
+version: "0.3.3"
 description: "YouTube Music search, playback queue, playlists and radio for HA Cast"
 arch:
   - amd64
