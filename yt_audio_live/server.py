@@ -473,11 +473,9 @@ def validate_native_audio(vid):
 
 def warm_source(vids):
     """Prepare up to four candidates in order, using a single background worker."""
-    # Full-track staging is deliberately on demand until startup latency and
-    # resource use have been measured on the production host.
-    if STREAM_BACKEND == "innertubex":
-        return
     global WARM_PENDING, WARM_RUNNING
+    if STREAM_BACKEND == "innertubex":
+        return warm_inner(vids)
     if isinstance(vids, str):
         vids = [vids]
     candidates = list(dict.fromkeys(checked_video_id(vid) for vid in vids))[:4]
@@ -539,11 +537,59 @@ def warm_source(vids):
     threading.Thread(target=worker, daemon=True, name="audio-source-prefetch").start()
 
 
+def warm_inner(vids):
+    # Only one full-track lookahead. No speculative multi-title download.
+    if isinstance(vids, str):
+        vids = [vids]
+    if not vids:
+        return
+    candidate = checked_video_id(vids[0])
+    now = time.monotonic()
+    with WARM_LOCK:
+        if WARM_INFLIGHT or now - WARM_LAST.get(candidate, -1000) < 120:
+            return
+        WARM_LAST[candidate] = now
+        for key in list(WARM_LAST):
+            if now - WARM_LAST[key] > 900:
+                del WARM_LAST[key]
+        WARM_INFLIGHT[candidate] = threading.Event()
+
+    def worker():
+        try:
+            # Never enqueue behind an active foreground preparation.
+            if not INNER.lock.acquire(blocking=False):
+                with WARM_LOCK:
+                    WARM_LAST.pop(candidate, None)
+                return
+            try:
+                status = PLAYER.status()
+                if status.get("audio_preparing"):
+                    return
+                current = status.get("current") or {}
+                queue = status.get("queue") or []
+                wanted = (current.get("video_id") if status.get("cast_state") == "stopped"
+                          else (queue[0].get("video_id") if queue and status.get("cast_state") == "playing" else None))
+                if candidate != wanted:
+                    return
+                INNER.resolve(candidate, inner_cookie())
+            finally:
+                INNER.lock.release()
+        except Exception as exc:
+            LOG.info("inner_prefetch_skipped video_id=%s type=%s", candidate, type(exc).__name__)
+        finally:
+            with WARM_LOCK:
+                WARM_INFLIGHT.pop(candidate, None)
+    threading.Thread(target=worker, daemon=True, name="inner-next-prefetch").start()
+
+
 PLAYER = Playback(CATALOG, sign_url, str(OPTIONS.get(
-    "player_entity", "media_player.ultra_slim_soundbar")))
+    "player_entity", "media_player.ultra_slim_soundbar")),
+    prepare_track=resolve_source_entry if STREAM_BACKEND == "innertubex" else None)
 
 from yt_mqtt import MusicMqttBridge
-MUSIC_BRIDGE = MusicMqttBridge(lambda: CATALOG, PLAYER, resolve_source, warm_source=warm_source)
+MUSIC_BRIDGE = MusicMqttBridge(lambda: CATALOG, PLAYER,
+    (lambda vid: None) if STREAM_BACKEND == "innertubex" else resolve_source,
+    warm_source=warm_source)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -778,11 +824,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("No YouTube Music songs match the query")
                     track, selected_by_search = results[0], True
                 # Warm the short-lived audio URL before instructing the Cast receiver.
-                source_entry = resolve_source_entry(track["video_id"])
-                if not isinstance(track.get("duration_seconds"), int):
-                    metadata_duration = source_entry.get("duration")
-                    if isinstance(metadata_duration, (int, float)) and metadata_duration > 0:
-                        track["duration_seconds"] = round(metadata_duration)
+                if STREAM_BACKEND != "innertubex":
+                    source_entry = resolve_source_entry(track["video_id"])
+                    if not isinstance(track.get("duration_seconds"), int):
+                        metadata_duration = source_entry.get("duration")
+                        if isinstance(metadata_duration, (int, float)) and metadata_duration > 0:
+                            track["duration_seconds"] = round(metadata_duration)
                 result = PLAYER.start(track, radio=bool(body.get("radio", False)))
                 result["selected_by_search"] = selected_by_search
             elif path == "/api/queue":
@@ -827,7 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("shuffle") or PLAYER.shuffle_enabled:
                     import random
                     random.SystemRandom().shuffle(tracks)
-                resolve_source(tracks[0]["video_id"])
+                if STREAM_BACKEND != "innertubex":
+                    resolve_source(tracks[0]["video_id"])
                 result = PLAYER.start(tracks[0], rest=tracks[1:],
                                       radio=bool(body.get("radio_after", False)))
                 result["playlist_title"] = playlist["title"]
@@ -836,7 +884,8 @@ class Handler(BaseHTTPRequestHandler):
                 seed = body.get("video_id")
                 if body.get("start_now") and seed:
                     vid = checked_video_id(seed)
-                    resolve_source(vid)
+                    if STREAM_BACKEND != "innertubex":
+                        resolve_source(vid)
                     result = PLAYER.start({"video_id": vid, "title": vid}, radio=enabled)
                 else:
                     result = PLAYER.set_radio(enabled, seed=seed)
