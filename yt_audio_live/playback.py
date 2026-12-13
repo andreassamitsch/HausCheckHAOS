@@ -40,6 +40,7 @@ class Playback:
         self.shuffle_enabled = False
         self.repeat_mode = "off"  # off | all | one
         self.radio_prefetching = False
+        self._radio_prefetch_generation = None
         self.seen = deque(maxlen=250)
         self.started_at = 0
         self.playing_seen = False
@@ -707,13 +708,14 @@ class Playback:
 
     def _prefetch_radio(self, seed=None):
         with self.lock:
-            if not self.radio_enabled or not self.current or self.radio_prefetching or self.last_player_state == "stopped":
+            if not self.radio_enabled or not self.current or self._radio_prefetch_generation == self.generation or self.last_player_state == "stopped":
                 return
             if len(self.queue) >= 6:
                 return
             target = seed or self.current["video_id"]
             generation = self.generation
             self.radio_prefetching = True
+            self._radio_prefetch_generation = generation
 
         def work():
             try:
@@ -728,10 +730,13 @@ class Playback:
                 LOG.warning("radio_fetch_failed seed=%s error=%s", target,
                             type(exc).__name__)
                 with self.lock:
-                    self.last_error = "Radio recommendations unavailable"
+                    if self.generation == generation:
+                        self.last_error = "Radio recommendations unavailable"
             finally:
                 with self.lock:
-                    self.radio_prefetching = False
+                    if self._radio_prefetch_generation == generation:
+                        self.radio_prefetching = False
+                        self._radio_prefetch_generation = None
 
         threading.Thread(target=work, name="radio-prefetch", daemon=True).start()
 
