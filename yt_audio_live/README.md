@@ -1,5 +1,10 @@
 # YouTube Music Live for Home Assistant OS
 
+## Release 0.2.51 – Standard downloader diagnostic (13 December 2026)
+
+- Restore the previous 256 KiB range size after live validation of extractor-sized ranges failed. Keep bounded source renewal and incomplete-stream detection.
+- Authenticated `GET /api/validate-native-audio?video_id=...` compares against the standard yt-dlp downloader using the configured client, temporary files deleted at exit, without sending a receiver command. Limited to tracks of at most 15 minutes and 32 MiB.
+
 ## Release 0.2.50 – Extractor-defined range size (13 December 2026)
 
 - Use the selected yt-dlp format's advertised HTTP chunk size, bounded to 10 MiB, instead of always splitting into 256 KiB requests. Send identity encoding and cap ranges at the known content length. Retain the bounded compatible-URL renewal and full-track validation of 0.2.49.
