@@ -1,5 +1,6 @@
 """InnerTubeX bridge. Private, short-lived, validated per-track staging."""
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ class InnerTubeBackend:
         self.directory = tempfile.TemporaryDirectory(prefix="ha-inner-")
         self.root = Path(self.directory.name)
         self.entries = {}
+        self.session = None
 
     def health(self):
         result = subprocess.run([self.executable, "--health"], capture_output=True,
@@ -54,6 +56,7 @@ class InnerTubeBackend:
         with self.lock:
             for vid in list(self.entries):
                 self._remove(vid)
+            self.session = None
 
     def _prune(self):
         now = time.monotonic()
@@ -69,6 +72,10 @@ class InnerTubeBackend:
             raise RuntimeError("Authenticated music session required")
         # No cookie or signed media URL on command line or in the logs.
         with self.lock:
+            session = hashlib.sha256(cookie.encode('utf-8')).digest()
+            if self.session != session:
+                self.clear()
+                self.session = session
             self._prune()
             if fresh:
                 self._remove(vid)
