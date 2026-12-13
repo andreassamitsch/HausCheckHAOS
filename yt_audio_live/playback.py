@@ -19,11 +19,15 @@ SESSION_FILE = Path("/data/ytmusic-last-queue.json")
 
 
 class Playback:
-    def __init__(self, catalog, stream_url, entity_id):
+    def __init__(self, catalog, stream_url, entity_id, prepare_track=None):
         if not entity_id.startswith("media_player."):
             raise ValueError("player_entity must be a media_player")
         self.catalog = catalog
         self.stream_url = stream_url
+        self.prepare_track = prepare_track
+        self._prepare_request = None
+        self._prepare_running = False
+        self._preparing_generation = None
         self.entity_id = entity_id
         self.lock = threading.RLock()
         self.current = None
@@ -186,6 +190,7 @@ class Playback:
                 "radio_prefetching": self.radio_prefetching,
                 "cast_state": self.last_player_state,
                 "cast_seen_playing": self.playing_seen,
+                "audio_preparing": self._preparing_generation == self.generation,
                 "media_position": round(position, 1) if self.current else 0,
                 "media_position_updated_at": updated_at,
                 "last_error": self.last_error,
@@ -308,15 +313,68 @@ class Playback:
         return self.status()
 
     def _play(self, track, generation, start_at=0):
+        if self.prepare_track is None:
+            with self.lock:
+                if generation == self.generation:
+                    self._send_play(track, start_at)
+            return
+        # A cold SABR capture can take longer than the receiver's HTTP timeout.
+        # Return promptly to HA, and only send Cast once the media is ready.
+        with self.lock:
+            if generation != self.generation:
+                return
+            self.last_error = None
+            self._preparing_generation = generation
+            self._prepare_request = (dict(track), generation, start_at)
+            LOG.info("audio_preparing video_id=%s generation=%s", track["video_id"], generation)
+            if self._prepare_running:
+                return
+            self._prepare_running = True
+        threading.Thread(target=self._prepare_loop, name="audio-prepare", daemon=True).start()
+
+    def _send_play(self, track, start_at):
+        # Caller holds the lock so a concurrent stop cannot race a late Cast.
         LOG.info("starting_track video_id=%s title=%r start=%d",
                  track["video_id"], track["title"], start_at)
+        self.started_at = time.monotonic()
+        self.last_player_state = "starting"
         url = self.stream_url(track["video_id"], start_at)
         self._service("play_media", {"media_content_id": url,
                                      "media_content_type": "audio/mpeg"})
-        with self.lock:
-            if generation == self.generation:
-                self.started_at = time.monotonic()
-                self.last_player_state = "starting"
+
+    def _prepare_loop(self):
+        while True:
+            with self.lock:
+                request = self._prepare_request
+                self._prepare_request = None
+                if request is None:
+                    self._prepare_running = False
+                    return
+                track, generation, offset = request
+                if generation != self.generation:
+                    continue
+            try:
+                entry = self.prepare_track(track["video_id"])
+                with self.lock:
+                    if generation != self.generation:
+                        continue
+                    duration = entry.get("duration")
+                    if isinstance(duration, (int, float)) and duration > 0:
+                        self.current["duration_seconds"] = round(duration)
+                        if offset >= duration:
+                            offset = 0
+                            self._reset_position()
+                    self._preparing_generation = None
+                    self._send_play(track, offset)
+            except Exception as exc:
+                LOG.warning("audio_prepare_failed video_id=%s type=%s", track["video_id"], type(exc).__name__)
+                with self.lock:
+                    if generation == self.generation:
+                        self._preparing_generation = None
+                        self.last_player_state = "stopped"
+                        self.playing_seen = False
+                        self.last_error = "Audiovorbereitung fehlgeschlagen"
+                        self.status()
 
     def _reset_position(self, offset=0):
         self._deferred_seek = False
@@ -336,6 +394,8 @@ class Playback:
             if isinstance(duration, int) and duration > 0:
                 self.position = min(float(duration), self.position)
             self.generation += 1
+            self._prepare_request = None
+            self._preparing_generation = None
             self._deferred_seek = False
             self.playing_seen = False
             self.last_player_state = "stopped"
@@ -539,10 +599,10 @@ class Playback:
     def stop(self):
         with self.lock:
             active = self.current is not None and self.last_player_state != "stopped"
-        result = self._clear_playback("api_stop")
-        if active:
-            self._service("media_stop")
-        return result
+            result = self._clear_playback("api_stop")
+            if active:
+                self._service("media_stop")
+            return result
 
     def seek(self, position):
         """Seek by starting the same signed audio stream at a new offset.
@@ -577,8 +637,15 @@ class Playback:
         with self.lock:
             if not self.current or self.last_player_state == "stopped":
                 raise ValueError("No active song to pause")
-        self._service("media_pause")
-        return self.status()
+            if self._preparing_generation == self.generation:
+                self.generation += 1
+                self._prepare_request = None
+                self._preparing_generation = None
+                self._deferred_seek = True
+                self.last_player_state = "paused"
+                self.playing_seen = False
+            self._service("media_pause")
+            return self.status()
 
     def resume(self):
         with self.lock:
@@ -692,7 +759,8 @@ class Playback:
         while True:
             time.sleep(2.5)
             with self.lock:
-                if not self.current or self.last_player_state == "stopped":
+                if (not self.current or self.last_player_state == "stopped"
+                        or self._preparing_generation == self.generation):
                     continue
                 generation = self.generation
             try:
@@ -706,7 +774,8 @@ class Playback:
                 continue
             action = None
             with self.lock:
-                if generation != self.generation or not self.current:
+                if (generation != self.generation or not self.current
+                        or self._preparing_generation == self.generation):
                     continue
                 now = time.monotonic()
                 previous_state = self.last_player_state
