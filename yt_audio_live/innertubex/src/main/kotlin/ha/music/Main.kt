@@ -27,6 +27,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 private const val MAX_BYTES = 32L * 1024 * 1024
@@ -40,12 +42,30 @@ private fun allowedMedia(url: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 @OptIn(ExperimentalSabrApi::class)
-private suspend fun capture(http: HttpClient, stream: ExtractedStream, file: File): String {
+private suspend fun capture(http: HttpClient, stream: ExtractedStream, file: File, duration: Long, started: Long): String {
     val expected = stream.contentLengthBytes
     require(expected == null || expected in 1..MAX_BYTES)
     var written = 0L
     val bootstrap = stream.sabrBootstrap
     val transport = if (bootstrap != null) "sabr" else "direct"
+    var ready = false
+    val resolvedMs = (System.nanoTime() - started) / 1000000
+    fun markReady() {
+        if (ready) return
+        val marker = File(file.path + ".ready")
+        val tmp = File(file.path + ".ready.tmp")
+        tmp.writeText(buildJsonObject {
+            put("video_id", stream.videoId)
+            put("duration", duration)
+            put("itag", stream.itag)
+            put("transport", transport)
+            put("resolved_ms", resolvedMs)
+            put("ready_ms", (System.nanoTime() - started) / 1000000)
+            put("initial_bytes", written)
+        }.toString())
+        Files.move(tmp.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        ready = true
+    }
     file.outputStream().buffered().use { out ->
         if (bootstrap != null) {
             val size = bootstrap.contentLengthBytes ?: expected
@@ -55,12 +75,14 @@ private suspend fun capture(http: HttpClient, stream: ExtractedStream, file: Fil
                 check(chunk.startRange == written && chunk.endRangeExclusive <= (size ?: MAX_BYTES))
                 check(chunk.endRangeExclusive - written == chunk.data.size.toLong())
                 out.write(chunk.data)
+                out.flush()
                 written = chunk.endRangeExclusive
                 val start = chunk.startMs
                 val length = chunk.durationMs
                 if (start != null && length != null && start >= 0 && length >= 0 && start <= Long.MAX_VALUE - length) {
                     endMs = maxOf(endMs, start + length)
                 }
+                if (endMs >= minOf(2500L, bootstrap.durationMs) && written > 4096) markReady()
             }
             check(written > 0 && (size == null || written == size))
             check(bootstrap.durationMs > 0 && endMs >= bootstrap.durationMs - maxOf(2000L, bootstrap.durationMs / 100))
@@ -90,6 +112,10 @@ private suspend fun capture(http: HttpClient, stream: ExtractedStream, file: Fil
                         if (count > 0) {
                             out.write(buffer, 0, count)
                             written += count
+                            if (!ready && written >= minOf(65536L, size)) {
+                                out.flush()
+                                markReady()
+                            }
                         }
                     }
                 }
@@ -97,6 +123,7 @@ private suspend fun capture(http: HttpClient, stream: ExtractedStream, file: Fil
         }
     }
     check(written in 1..MAX_BYTES)
+    markReady()
     return transport
 }
 
@@ -109,6 +136,7 @@ fun main(args: Array<String>) {
     var destination: File? = null
     try {
         require(args.size == 3 && args[0].matches(Regex("[A-Za-z0-9_-]{11}")))
+        val started = System.nanoTime()
         val id = args[0]
         val cookieFile = File(args[1])
         require(cookieFile.length() in 1..16384)
@@ -144,7 +172,7 @@ fun main(args: Array<String>) {
                         val duration = stream.mediaMetadata?.durationSeconds
                             ?: stream.sabrBootstrap?.durationMs?.let { (it + 999) / 1000 }
                         require(duration != null && duration in 1..900)
-                        val transport = capture(http, stream, file)
+                        val transport = capture(http, stream, file, duration, started)
                         println(buildJsonObject {
                             put("video_id", id)
                             put("duration", duration)
