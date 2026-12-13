@@ -641,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         args = parse_qs(parsed.query)
         if path == "/health":
-            return self.json_reply(200, {"ok": True, "version": "0.3.4", "stream_backend": STREAM_BACKEND,
+            return self.json_reply(200, {"ok": True, "version": "0.3.5", "stream_backend": STREAM_BACKEND,
                                          "player_client": CLIENT,
                                          "api_auth": True})
         stream = VIDEO_RE.fullmatch(path)
@@ -677,6 +677,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     result["playlist_access_verified"] = False
                     result["catalog_error_reason"] = diagnostic_reason(exc)
+            elif path == "/api/suggestions":
+                result = {"suggestions": CATALOG.suggestions((args.get("q") or [""])[0])}
             elif path == "/api/search":
                 result = {"results": CATALOG.search(
                     (args.get("q") or [""])[0],
@@ -867,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
                         metadata_duration = source_entry.get("duration")
                         if isinstance(metadata_duration, (int, float)) and metadata_duration > 0:
                             track["duration_seconds"] = round(metadata_duration)
-                result = PLAYER.start(track, radio=bool(body.get("radio", False)))
+                result = PLAYER.start(track, radio=body.get("radio") is not False)
                 result["selected_by_search"] = selected_by_search
             elif path == "/api/queue":
                 if isinstance(body.get("tracks"), list):
@@ -1049,6 +1051,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     log_runtime_versions()
     LOG.info("audio_cookie_status %s", json.dumps(cookie_diagnostics(), sort_keys=True))
-    LOG.info("server_started version=0.3.4 player_client=%s player=%s stream_backend=%s",
+    LOG.info("server_started version=0.3.5 player_client=%s player=%s stream_backend=%s",
              CLIENT, PLAYER.entity_id, STREAM_BACKEND)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever(poll_interval=0.25)
