@@ -37,7 +37,6 @@ _patched = False
 MERGE_FILL_FIELDS = [
     "location_text",
     "address_status",
-    "exact_address",
     "price_eur",
     "living_area_m2",
     "plot_area_m2",
@@ -359,6 +358,12 @@ def merge_houses(target_house_id: str, source_house_id: str) -> dict[str, Any]:
             source_value = source.get(field)
             if target_value in (None, "", "unknown") and source_value not in (None, "", "unknown"):
                 updates[field] = source_value
+        # Keep a location and its evidence together; a verified address outranks an approximate area.
+        if not target.get("exact_address") and (
+            source.get("exact_address") or (not target.get("researched_area") and source.get("researched_area"))
+        ):
+            for field in ("exact_address", "researched_area", "location_basis"):
+                updates[field] = source.get(field)
         notes = _combine_notes(target, source)
         if notes != target.get("notes"):
             updates["notes"] = notes

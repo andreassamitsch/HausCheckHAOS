@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.14
+
+- Zeigt den recherchierten Standort direkt im Kopfbereich jeder Hausakte, getrennt von der Ortsangabe des Inserats.
+- Genaue Adressen und eingegrenzte Lagen können mit Beleg gespeichert werden. Vorhandene bestätigte Exposé-Adressen bleiben erhalten.
+- Token-geschützter API-Endpunkt ändert ausschließlich den recherchierten Standort.
+
 ## 0.17.13
 
 - Behebt die Ursache neuer Willhaben-Medienrückstaus direkt beim Parsen: pro Fotoschlüssel wird nur ein Datensatz erzeugt, Originalauflösung bevorzugt und Vorschau nur ersatzweise verwendet.

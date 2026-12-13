@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from app.parser import parse_int_eur, parse_number
@@ -41,6 +42,9 @@ HOUSE_UPDATE_FIELDS = {
     "energy_class_fgee",
     "notes",
     "preview_image_url",
+    "exact_address",
+    "researched_area",
+    "location_basis",
 }
 
 
@@ -50,8 +54,9 @@ def ensure_house_manage_schema() -> None:
         existing = {row[1] for row in rows}
         if "preview_image_url" not in existing:
             con.execute("ALTER TABLE houses ADD COLUMN preview_image_url TEXT")
-        if "exact_address" not in existing:
-            con.execute("ALTER TABLE houses ADD COLUMN exact_address TEXT")
+        for field in ("exact_address", "researched_area", "location_basis"):
+            if field not in existing:
+                con.execute(f"ALTER TABLE houses ADD COLUMN {field} TEXT")
         con.commit()
 
 
@@ -97,6 +102,82 @@ def update_house_details(house_id: str, data: dict[str, Any]) -> dict[str, Any]:
         con.commit()
         row = con.execute("SELECT * FROM houses WHERE id = ?", (house_id,)).fetchone()
     return row_to_dict(row) or {}
+
+
+class HouseLocation(BaseModel):
+    exact_address: str | None = Field(default=None, max_length=250)
+    approximate_area: str | None = Field(default=None, max_length=250)
+    basis: str | None = Field(default=None, max_length=1000)
+
+
+def researched_location(house: dict[str, Any]) -> dict[str, str | None]:
+    exact = clean_text(house.get("exact_address"))
+    area = clean_text(house.get("researched_area"))
+    return {
+        "status": "exact" if exact else "approximate" if area else "unknown",
+        "exact_address": exact,
+        "approximate_area": area,
+        "basis": clean_text(house.get("location_basis")),
+    }
+
+
+def save_researched_location(house_id: str, data: HouseLocation) -> dict[str, str | None]:
+    house = get_house(house_id)
+    if not house:
+        raise HTTPException(status_code=404, detail="Hausakte nicht gefunden")
+    exact = clean_text(data.exact_address)
+    area = clean_text(data.approximate_area)
+    basis = clean_text(data.basis)
+    if exact and area:
+        raise HTTPException(status_code=422, detail="Nur genaue Adresse oder eingegrenzte Lage angeben.")
+    if (exact or area) and not basis:
+        old = researched_location(house)
+        if exact != old["exact_address"] or area != old["approximate_area"]:
+            raise HTTPException(status_code=422, detail="Bitte Quelle oder Begründung für den Standort angeben.")
+    updated = update_house_details(house_id, {
+        "exact_address": exact,
+        "researched_area": area,
+        "location_basis": basis if exact or area else None,
+    })
+    return researched_location(updated)
+
+
+def house_location_card(house: dict[str, Any]) -> str:
+    loc = researched_location(house)
+    if loc["exact_address"]:
+        label, value = "Genaue Adresse", loc["exact_address"]
+    elif loc["approximate_area"]:
+        label, value = "Eingegrenzte Lage (nicht bestätigt)", loc["approximate_area"]
+    else:
+        label, value = "Noch nicht ermittelt", None
+    detail = f" · <strong>{esc(value)}</strong>" if value else ""
+    basis = f'<p class="muted" style="overflow-wrap:anywhere">Beleg: {esc(loc["basis"])}</p>' if loc["basis"] else ""
+    return f"""
+    <section class="card" id="hausstandort" aria-labelledby="hausstandort-heading">
+      <h2 id="hausstandort-heading">Standort des Hauses</h2>
+      <p style="overflow-wrap:anywhere">{label}{detail}</p>
+      {basis}
+    </section>
+    """
+
+
+def house_location_form(house: dict[str, Any]) -> str:
+    loc = researched_location(house)
+    return f"""
+    <section class="card" id="hausstandort" aria-labelledby="hausstandort-heading">
+      <h2 id="hausstandort-heading">Standort des Hauses</h2>
+      <p class="muted">Nur eine belegte Adresse oder eine eingegrenzte Lage angeben, nicht beides. Die Ortsangabe des Inserats bleibt unverändert.</p>
+      <form method="post" action="location">
+        <label for="house-exact-address">Genaue Adresse</label>
+        <input id="house-exact-address" name="exact_address" maxlength="250" value="{esc(loc['exact_address'])}">
+        <label for="house-approximate-area">Eingegrenzte Lage (nicht bestätigt)</label>
+        <input id="house-approximate-area" name="approximate_area" maxlength="250" value="{esc(loc['approximate_area'])}">
+        <label for="house-location-basis">Beleg (Quelle oder Begründung)</label>
+        <textarea id="house-location-basis" name="basis" maxlength="1000" rows="2">{esc(loc['basis'])}</textarea>
+        <button type="submit">Standort speichern</button>
+      </form>
+    </section>
+    """
 
 
 def set_house_preview(house_id: str, preview_image_url: str | None) -> None:
@@ -394,6 +475,18 @@ def register_house_management(app: FastAPI) -> None:
             },
         )
         return RedirectResponse(f"../{house_id}", status_code=303)
+
+    @app.post("/houses/{house_id}/location")
+    async def edit_researched_location(
+        house_id: str,
+        exact_address: str | None = Form(None, max_length=250),
+        approximate_area: str | None = Form(None, max_length=250),
+        basis: str | None = Form(None, max_length=1000),
+    ) -> RedirectResponse:
+        save_researched_location(house_id, HouseLocation(
+            exact_address=exact_address, approximate_area=approximate_area, basis=basis,
+        ))
+        return RedirectResponse(f"../{house_id}#hausstandort", status_code=303)
 
     @app.post("/houses/{house_id}/delete")
     async def delete_house_route(house_id: str) -> RedirectResponse:
