@@ -101,6 +101,25 @@ def cached_points(parts: tuple[str, str, list[str]]) -> list[list[float]]:
     return points
 
 
+def researched_point(house_id: str, address: str) -> list[float] | None:
+    """Reuse a saved analysis point only if it matches the current exact address."""
+    from app.analysis_package import load_analysis
+
+    analysis = load_analysis(house_id) or {}
+    location = analysis.get("location_assessment") or {}
+    if not isinstance(location, dict) or location.get("location_status") != "exact":
+        return None
+    checked_address = location.get("exact_address") or location.get("address")
+    if normalized(checked_address) != normalized(address):
+        return None
+    try:
+        coords = location["coordinates"]
+        lat, lng = float(coords["lat"]), float(coords.get("lon", coords.get("lng")))
+    except (AttributeError, KeyError, ValueError, TypeError):
+        return None
+    return [lat, lng] if 46.3 <= lat <= 49.1 and 9.4 <= lng <= 17.2 else None
+
+
 def map_item(house: dict) -> dict:
     location = researched_location(house)
     price = value_float(house, "price_eur")
@@ -167,5 +186,7 @@ def register_house_map(app: FastAPI) -> None:
             raise HTTPException(404)
         address = researched_location(house)["exact_address"]
         parts = address_parts(address, house.get("location_text") or "") if address else None
-        points = cached_points(parts) if parts else []
+        # Multiple official house numbers deserve their own markers.
+        saved = researched_point(house_id, address) if address and (not parts or len(parts[2]) == 1) else None
+        points = [saved] if saved else cached_points(parts) if parts else []
         return JSONResponse({"points": points}, headers=PRIVATE)

@@ -73,6 +73,17 @@ class HouseMapTest(unittest.TestCase):
             self.client.get(f"/map/point/{good}")
             self.assertEqual(fn.call_count, 2)
 
+    def test_saved_point_is_used_only_for_matching_confirmed_address(self):
+        house = self.house(address="Testweg 2, 1234 Testort")
+        analysis = {"location_assessment": {"location_status": "exact",
+                    "exact_address": "Testweg 2, 1234 Testort", "coordinates": {"lat": 46.7, "lon": 15.1}}}
+        with patch("app.analysis_package.load_analysis", return_value=analysis), patch("app.house_map.resolve_points", return_value=[]) as fn:
+            self.assertEqual(self.client.get(f"/map/point/{house}").json(), {"points": [[46.7, 15.1]]})
+            fn.assert_not_called()
+            update_house_details(house, {"exact_address": "Testweg 25, 1234 Testort"})
+            self.assertEqual(self.client.get(f"/map/point/{house}").json(), {"points": []})
+            fn.assert_called_once()
+
     def test_exact_matching_never_uses_wrong_postcode_nearby_number_or_ambiguous_point(self):
         self.assertEqual(address_parts("Testweg 2 und 2a, 1234 Testort", ""), ("1234", "Testweg", ["2", "2a"]))
         self.assertIsNone(address_parts("Testort, 1234 Testort", ""))
