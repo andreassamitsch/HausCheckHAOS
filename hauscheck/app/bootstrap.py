@@ -195,3 +195,7 @@ register_maintenance(app)
 # Private comparison map for active house files with confirmed addresses.
 from app.house_map import register_house_map
 register_house_map(app)
+
+# Title-image preview/selection for the authorized visual analysis workflow.
+from app.cover_api import register_cover_api
+register_cover_api(app)

@@ -181,6 +181,44 @@ def extract_image_urls(raw_html: str, *, willhaben_gallery_only: bool = False) -
     return sorted(extract_image_urls_ordered(raw_html, willhaben_gallery_only=willhaben_gallery_only))
 
 
+def cover_photo_key(url: str) -> str:
+    """Match portal preview and full-size variants without treating another image as identical."""
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username:
+            return ""
+    except ValueError:
+        return ""
+    path = parts.path
+    if parts.hostname == "cache.willhaben.at" and path.startswith("/mmo/"):
+        path = re.sub(r"_(?:thumb|hoved)(?=\.[A-Za-z0-9]+$)", "", path, flags=re.I)
+    else:
+        path += ("?" + parts.query) if parts.query else ""
+    return parts.hostname.lower() + path
+
+
+def declared_cover_urls(raw_html: str, source_url: str = "") -> list[str]:
+    """Collect explicit title-image signals, not every HTML image in arbitrary order."""
+    from bs4 import SoupStrainer
+
+    soup = BeautifulSoup(raw_html, "html.parser", parse_only=SoupStrainer(["meta", "img"]))
+    numbered = []
+    for img in soup.find_all("img"):
+        if not re.match(r"^\s*Bild\s+1\s+von\s+\d+", str(img.get("alt", "")), re.I):
+            continue
+        numbered.extend(img.get(k) for k in ("src", "data-src"))
+    meta = [tag.get("content") for tag in soup.find_all("meta") if
+            str(tag.get("property") or tag.get("name") or "").lower() in {"og:image", "og:image:url", "og:image:secure_url", "twitter:image"}]
+    result = []
+    for url in numbered + meta:
+        if not isinstance(url, str) or not url.strip():
+            continue
+        resolved = urljoin(source_url, url.strip())
+        if cover_photo_key(resolved) and not looks_like_logo_or_ui_asset(resolved) and resolved not in result:
+            result.append(resolved)
+    return result
+
+
 def extract_pdf_urls(raw_html: str) -> list[str]:
     urls = set()
     for match in re.finditer(r"https://[^\"'\\\s<>]+?\.pdf", raw_html, re.IGNORECASE):
@@ -369,11 +407,16 @@ def parse_willhaben(url: str, raw_html: str) -> ParsedListing:
             result.address_status = "municipality_only"
             add_evidence(result, "location_text", result.location_text, "postal code text", loc_match.group(0), "derived")
 
-    result.image_urls = extract_image_urls(raw_html, willhaben_gallery_only=True)
+    result.image_urls = extract_image_urls_ordered(raw_html, willhaben_gallery_only=True)
     if not result.image_urls:
         result.image_urls = extract_image_urls(raw_html, willhaben_gallery_only=False)
         result.warnings.append("Keine eindeutigen Willhaben-Galerie-URLs erkannt; generische Bildsuche verwendet")
     result.image_urls = collapse_willhaben_photo_variants(result.image_urls)
+    gallery_keys = {cover_photo_key(url) for url in result.image_urls}
+    cover_key = next((cover_photo_key(url) for url in declared_cover_urls(raw_html, url)
+                      if cover_photo_key(url) in gallery_keys), "")
+    if cover_key:
+        result.image_urls.sort(key=lambda image: cover_photo_key(image) != cover_key)
 
     result.pdf_urls = extract_pdf_urls(raw_html)
     if not result.image_urls:
