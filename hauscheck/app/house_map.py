@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.house_manage import researched_location
+from app.house_merge import effective_local_cover
 from app.modern_ui import icon, modern_layout
 from app.storage import connect, get_house, list_houses
 from app.ui_helpers import esc, format_eur, house_score_result, value_float
@@ -126,12 +127,13 @@ def map_item(house: dict) -> dict:
     if price is None or not 0 < price < 1e12:
         price = None
     score = house_score_result(house)
+    cover = effective_local_cover(house) if location["exact_address"] else None
     return {
         "id": house["id"], "title": house.get("title") or "Hausakte",
         "address": location["exact_address"], "location": location["approximate_area"] or house.get("location_text"),
         "price": price, "price_text": format_eur(price, "Preis auf Anfrage"),
         "area": value_float(house, "living_area_m2"), "score": score["score"],
-        "provisional": score["source"] != "ai",
+        "provisional": score["source"] != "ai", "cover_media_id": cover["id"] if cover else None,
     }
 
 
@@ -150,7 +152,7 @@ def register_house_map(app: FastAPI) -> None:
         )
         body = f"""
         <link rel="stylesheet" href="map-assets/vendor/leaflet.css">
-        <link rel="stylesheet" href="map-assets/house-map.css">
+        <link rel="stylesheet" href="map-assets/house-map.css?v=0.17.21">
         <div class="page-heading">
           <div><h1>Hauskarte</h1><p>Bestätigte Standorte und Angebotspreise im Überblick.</p></div>
           <div class="page-actions"><a class="button secondary" href="./">{icon('back')} Hausakten</a></div>
@@ -173,7 +175,7 @@ def register_house_map(app: FastAPI) -> None:
         </section>
         <script type="application/json" id="hc-map-data">{data}</script>
         <script defer src="map-assets/vendor/leaflet.js"></script>
-        <script defer src="map-assets/house-map.js"></script>
+        <script defer src="map-assets/house-map.js?v=0.17.21"></script>
         """
         response = modern_layout("Hauskarte", body)
         response.headers.update(PRIVATE)

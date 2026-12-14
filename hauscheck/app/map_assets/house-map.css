@@ -17,7 +17,13 @@
 .hc-map-facts {font-weight:650}
 .hc-map-address,.hc-map-note {opacity:.78}
 .hc-map-popup .hc-map-object + .hc-map-object {border-top:1px solid #ced9e1;padding-top:8px;margin-top:8px}
-.hc-map-popup {max-height:215px;overflow:auto}
+.hc-map-popup .hc-map-object {gap:5px}
+.hc-map-popup .hc-map-address {font-weight:700;opacity:1}
+.hc-map-photo {display:block;border-radius:8px;overflow:hidden;background:#d9e3dd}
+#hc-house-map .hc-map-photo img {display:block;width:100%;height:100px;object-fit:cover}
+.hc-map-popup-links {display:flex;flex-wrap:wrap;column-gap:12px;row-gap:0}
+.hc-map-popup-links a {display:inline-flex;align-items:center;min-height:28px;white-space:nowrap}
+.hc-map-open {font-weight:700}
 .hc-map-focus {justify-self:start;margin-top:3px;min-height:36px;font-size:.82rem;padding:4px 8px}
 #hc-map-without:not([hidden]) {margin-top:12px}
 #hc-map-without summary {cursor:pointer;padding:9px 0}
