@@ -309,18 +309,15 @@ def register_search_lifecycle_ui(app: FastAPI) -> None:
         offline_candidates = _deduplicate(_candidate_rows(("offline",)))
         body = f"""
         {LIFECYCLE_CSS}
-        <nav class="app-toolbar">
-          <a class="icon-button" href="./" title="Hausakten" aria-label="Hausakten">🏠</a>
-          <form method="post" action="search/run-all" data-loading="Willhaben wird durchsucht …"><button class="icon-button primary" type="submit" title="Suche erneut starten" aria-label="Suche erneut starten">🔍</button></form>
-          <a class="icon-button" href="settings/search" title="Suchprofile einstellen" aria-label="Suchprofile einstellen">⚙️</a>
-        </nav>
-        <div class="card">
-          <h2>Suchergebnisse</h2>
-          <p><span class="pill good">{len(open_candidates)} offen</span><span class="pill bad">{len(offline_candidates)} offline</span></p>
-          <p class="muted">Preisänderungen, wieder aktive Inserate und sonstige relevante Änderungen werden hervorgehoben.</p>
+        <div class="page-heading">
+          <div><h1>Suche</h1><p>{len(open_candidates)} offene Treffer zur Prüfung</p></div>
+          <div class="page-actions">
+            <form method="post" action="search/run-all" data-loading="Suche wird gestartet …"><button type="submit">Jetzt suchen</button></form>
+            <a class="button secondary" href="settings/search">Suchprofile</a>
+          </div>
         </div>
-        <div class="listing-stack">{''.join(_candidate_card(candidate) for candidate in open_candidates) if open_candidates else '<div class="card empty-state"><h3>Keine offenen Kandidaten</h3><p class="muted">Starte die Suche über die Lupe.</p></div>'}</div>
-        <details class="card" {'open' if offline_candidates else ''}>
+        <div class="listing-stack">{''.join(_candidate_card(candidate) for candidate in open_candidates) if open_candidates else '<div class="card empty-state"><h3>Keine offenen Treffer</h3><p class="muted">Neue Treffer aus deinen Suchprofilen erscheinen hier.</p></div>'}</div>
+        <details class="card hc-accordion">
           <summary><strong>Offline-Inserate ({len(offline_candidates)})</strong></summary>
           <p class="muted">Ein Inserat gilt erst nach zwei erfolgreichen Suchläufen ohne Fund als offline.</p>
           <div class="listing-stack">{''.join(_candidate_card(candidate, offline=True) for candidate in offline_candidates) if offline_candidates else '<p class="muted">Keine Offline-Inserate.</p>'}</div>

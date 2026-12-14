@@ -41,6 +41,7 @@ jobs:
           python -m unittest discover -s tests -p "test_maintenance.py" -v
           python -m unittest discover -s tests -p "test_parser_photo_variants.py" -v
           python -m unittest discover -s tests -p "test_house_map.py" -v
+          python -m unittest discover -s tests -p "test_workspace_ui.py" -v
       - name: Verify startup registration
         working-directory: hauscheck
         env:

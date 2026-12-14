@@ -35,6 +35,7 @@ from app.storage import (
     project_dir,
     row_to_dict,
 )
+from app.workspace_ui import WORKSPACE_CSS, WORKSPACE_SCRIPT
 from app.ui_helpers import esc, format_datetime, house_score_html, house_score_result
 
 
@@ -197,6 +198,7 @@ def icon(name: str) -> str:
         "image": '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/>',
         "edit": '<path d="M4 20h4l11-11-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
         "external": '<path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/>',
+        "forward": '<path d="m9 6 6 6-6 6"/>',
         "back": '<path d="m15 18-6-6 6-6"/>',
         "check": '<path d="m5 12 4 4L19 6"/>',
     }
@@ -204,7 +206,20 @@ def icon(name: str) -> str:
 
 
 def modern_layout(title: str, body: str, home_href: str = "./") -> HTMLResponse:
-    base = home_href if home_href.endswith("/") else home_href + "/"
+    base = "" if home_href == "./" else home_href if home_href.endswith("/") else home_href + "/"
+    section = (
+        "map" if title == "Hauskarte" else "search" if title == "Suche" else
+        "settings" if title in {"Einstellungen", "Suchprofile", "Neues Suchprofil", "Suchprofil bearbeiten", "Abgelehnt"} else "home"
+    )
+    destinations = (
+        ("home", home_href, "Hausakten"), ("map", base + "map", "Karte"),
+        ("search", base + "search", "Suche"), ("settings", base + "settings", "Einstellungen"),
+    )
+    nav = "".join(
+        f'<a href="{esc(href)}"{selected}>{icon(key)}<span>{label}</span></a>'
+        for key, href, label in destinations
+        for selected in (' aria-current="page"' if key == section else "",)
+    )
     return HTMLResponse(
         f"""
 <!doctype html>
@@ -215,21 +230,19 @@ def modern_layout(title: str, body: str, home_href: str = "./") -> HTMLResponse:
   <meta name="theme-color" content="#0a0f14">
   <title>{esc(title)} · HausCheck</title>
   {MODERN_CSS}
+  {WORKSPACE_CSS}
 </head>
 <body>
   <header class="app-header">
     <div class="app-header-inner">
-      <a class="app-brand" href="{esc(home_href)}"><span class="app-brand-mark">{icon('home')}</span><span>HausCheck</span></a>
+      <a class="app-brand" href="{esc(home_href)}"><span class="app-brand-mark">{icon('home')}</span><span>HausCheck Pro</span></a>
+      <nav class="app-header-nav app-nav" aria-label="Hauptnavigation">{nav}</nav>
       <div class="app-title">{esc(title)}</div>
     </div>
   </header>
   <main class="app-main">{body}</main>
-  <nav class="bottom-nav" aria-label="Hauptnavigation">
-    <a href="{esc(home_href)}">{icon('home')}<span>Hausakten</span></a>
-    <a href="{esc(base + 'search')}">{icon('search')}<span>Suche</span></a>
-    <a href="{esc(base + 'rejected')}">{icon('trash')}<span>Abgelehnt</span></a>
-    <a href="{esc(base + 'settings')}">{icon('settings')}<span>Einstellungen</span></a>
-  </nav>
+  <nav class="bottom-nav app-nav" aria-label="Hauptnavigation">{nav}</nav>
+  {WORKSPACE_SCRIPT}
   <div id="loading-overlay" class="loading-overlay"><div class="loading-box"><div class="spinner"></div><strong id="loading-title">Bitte warten …</strong><p id="loading-text" class="muted">Die Aktion wird ausgeführt.</p></div></div>
   <script>
   (() => {{

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.18
+
+- Übersichtlicher App-Rahmen mit fester Navigation für Hausakten, Karte, Suche und Einstellungen.
+- Kompakte Hausliste mit sichtbarer Suche, Sortierung und Filtern ohne Seitenwechsel.
+- Hausakten mit Preis, Bewertung und Standort oben; Sprunglinks zu Bildern und Quellen. Analyse-, Import- und Verwaltungsdetails sind aufklappbar.
+
 ## 0.17.17
 
 - Neue Hauskarte mit Preis-Pins, Budgetfilter und direkten Links zu den Hausakten. Bestätigte Adressen werden dem BEV-Adressregister zugeordnet; Akten ohne eindeutigen Kartenpunkt bleiben separat sichtbar.

@@ -244,7 +244,7 @@ def house_score_result(house: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def house_score_html(house: dict[str, Any]) -> str:
+def house_score_html(house: dict[str, Any], *, compact: bool = False) -> str:
     result = house_score_result(house)
     score = int(result["score"])
     rule = result["rule"]
@@ -259,6 +259,10 @@ def house_score_html(house: dict[str, Any]) -> str:
     else:
         detail = f"Vorläufige Datenbewertung · Sicherheit: {esc(result['confidence'])}<br>{esc(result['reasoning'])}"
         rule_details = ""
+    detail_html = (
+        f'<details class="hc-accordion"><summary>Begründung anzeigen</summary><div class="score-reasons">{detail}</div>{rule_details}</details>'
+        if compact else f'<div class="score-reasons">{detail}</div>{rule_details}'
+    )
     return f"""
     <div class="score-box">
       <div class="score-head">
@@ -266,7 +270,6 @@ def house_score_html(house: dict[str, Any]) -> str:
         <span class="pill {esc(result['pill'])}">{esc(result['label'])}</span>
       </div>
       <div class="score-bar"><div class="score-fill" style="width:{score}%"></div></div>
-      <div class="score-reasons">{detail}</div>
-      {rule_details}
+      {detail_html}
     </div>
     """
