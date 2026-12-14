@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.17
+
+- Neue Hauskarte mit Preis-Pins, Budgetfilter und direkten Links zu den Hausakten. Bestätigte Adressen werden dem BEV-Adressregister zugeordnet; Akten ohne eindeutigen Kartenpunkt bleiben separat sichtbar.
+
 ## 0.17.16
 
 - Google Maps ist direkt über eine Pill auf dem Titelbild und auf den Hausakten-Karten erreichbar. Die Beschriftung unterscheidet genaue Adresse, eingegrenzte Lage und Inseratsort.
