@@ -1,0 +1,29 @@
+.hc-map-card,.hc-map-list-card {margin-bottom:14px}
+.hc-map-controls {display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.hc-map-controls label {display:flex;align-items:center;gap:8px;font-weight:650;margin:0}
+.hc-map-controls input {width:9rem;min-height:44px;margin:0}
+#hc-map-status {margin:10px 0;font-size:.88rem}
+#hc-house-map {height:clamp(380px,65svh,740px);background:#d9e3dd;border:1px solid var(--border);border-radius:14px;isolation:isolate;color:#142332}
+#hc-house-map a {color:#154674}
+#hc-house-map .leaflet-control-zoom a {color:#142332}
+.hc-map-marker {display:grid;place-items:start center;padding:2px;box-sizing:border-box}
+.hc-price-pin {background:#12354c;color:#fff;border:2px solid #fff;border-radius:20px;box-shadow:0 2px 6px #0005;font-size:13px;font-weight:750;line-height:1;text-align:center;padding:8px 8px;white-space:nowrap;position:relative}
+.hc-price-pin::after {content:"";position:absolute;left:calc(50% - 4px);top:100%;border:4px solid transparent;border-top-color:#fff}
+.hc-map-marker:hover .hc-price-pin,.hc-map-marker:focus .hc-price-pin {background:#005e87}
+.hc-map-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px}
+.hc-map-object {display:grid;gap:4px;overflow-wrap:anywhere;line-height:1.35}
+.hc-map-list .hc-map-object {border:1px solid var(--border);border-radius:12px;padding:10px}
+.hc-map-title {font-weight:750;font-size:.96rem}
+.hc-map-facts {font-weight:650}
+.hc-map-address,.hc-map-note {opacity:.78}
+.hc-map-popup .hc-map-object + .hc-map-object {border-top:1px solid #ced9e1;padding-top:8px;margin-top:8px}
+.hc-map-popup {max-height:215px;overflow:auto}
+.hc-map-focus {justify-self:start;margin-top:3px;min-height:36px;font-size:.82rem;padding:4px 8px}
+#hc-map-without:not([hidden]) {margin-top:12px}
+#hc-map-without summary {cursor:pointer;padding:9px 0}
+@media (max-width:540px) {
+  #hc-house-map {height:clamp(335px,56svh,580px)}
+  .hc-map-controls {gap:6px}
+  .hc-map-controls input {width:7.6rem}
+  .hc-map-controls .button {padding-inline:9px;font-size:.87rem}
+}

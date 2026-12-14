@@ -191,3 +191,7 @@ register_direct_retry_ui(app)
 # Separately authenticated maintenance: audit media and safely reconcile houses.
 from app.maintenance import register_maintenance
 register_maintenance(app)
+
+# Private comparison map for active house files with confirmed addresses.
+from app.house_map import register_house_map
+register_house_map(app)

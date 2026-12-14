@@ -62,7 +62,7 @@ def register_dashboard_redirect_fix(app: FastAPI) -> None:
         body = f"""
         <div class="page-heading">
           <div><h1>Hausakten</h1><p>{len(houses)} aktive Objekte</p></div>
-          <div class="page-actions"><a class="button secondary" href="search">{modern_ui.icon('search')} Suche</a><a class="button" href="import">{modern_ui.icon('plus')} Inserat</a></div>
+          <div class="page-actions"><a class="button secondary" href="map">{modern_ui.icon('map')} Karte</a><a class="button secondary" href="search">{modern_ui.icon('search')} Suche</a><a class="button" href="import">{modern_ui.icon('plus')} Inserat</a></div>
         </div>
         {candidate_link}
         {layout_state._filter_panel_with_reset(sort, q, min_score, max_price, max_hwb)}
