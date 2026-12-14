@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -16,6 +17,7 @@ import app.house_manage as house_manage
 import app.product_ui as product_ui
 from app.github_auto_export import auto_export_house_to_github
 from app.pipeline_status import set_pipeline_stage
+from app.parser import cover_photo_key, declared_cover_urls
 from app.storage import (
     PROJECTS_DIR,
     connect,
@@ -476,27 +478,59 @@ def _selected_image_items(house_id: str) -> list[dict[str, Any]]:
     return items
 
 
-def preview_for_dashboard(house: dict[str, Any]) -> str:
-    """Prefer the working local gallery over potentially blocked broker hotlinks."""
+@lru_cache(maxsize=256)
+def _archived_title_images(path: str, mtime_ns: int, source_url: str) -> tuple[str, ...]:
+    # The mtime is part of the cache key so refreshing the listing changes the result.
+    del mtime_ns
+    with Path(path).open("rb") as file:
+        raw = file.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
+    return tuple(declared_cover_urls(raw, source_url))
+
+
+def effective_cover_item(house: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not items:
+        return None
     house_id = str(house.get("id") or "")
-    selected = str(house.get("preview_media_id") or "")
+    selected = next((item for item in items if item.get("id") == house.get("preview_media_id")), None)
+    if selected:
+        return selected
+
+    def choose(urls: list[str] | tuple[str, ...]) -> dict[str, Any] | None:
+        for url in urls:
+            key = cover_photo_key(url)
+            if not key:
+                continue
+            matching = [item for item in items if cover_photo_key(str(item.get("original_url") or "")) == key]
+            if matching:
+                return max(matching, key=lambda item: int(item.get("width") or 0) * int(item.get("height") or 0))
+        return None
+
+    # Treat a portal-supplied result preview as a title photo, but prefer explicit
+    # cover metadata from the listing itself (old imports sorted by image URL).
+    for source in list_sources(house_id):
+        raw_path = source.get("raw_html_path")
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        try:
+            path.resolve().relative_to(PROJECTS_DIR.resolve())
+            urls = _archived_title_images(str(path), path.stat().st_mtime_ns, str(source.get("source_url") or ""))
+        except (OSError, ValueError):
+            continue
+        chosen = choose(urls)
+        if chosen:
+            return chosen
+    return choose([str(house.get("preview_image_url") or "")]) or items[0]
+
+
+def preview_for_dashboard(house: dict[str, Any]) -> str:
+    """Render the same cover as the detail page and keep it local where possible."""
+    house_id = str(house.get("id") or "")
+    chosen = effective_cover_item(house, _selected_image_items(house_id))
+    if chosen:
+        alt = "Ausgewähltes Vorschaubild" if house.get("preview_media_id") == chosen["id"] else "Hausbild"
+        return f'<img src="media/{esc(chosen["id"])}" alt="{alt}" loading="lazy">'
     preview_url = str(house.get("preview_image_url") or "").strip()
-    items = _selected_image_items(house_id)
-
-    if items:
-        # The explicitly chosen local cover has first priority (sort order above).
-        chosen = items[0]
-        if not selected and preview_url:
-            # A portal cover that was already downloaded should also stay local.
-            chosen = next(
-                (item for item in items if str(item.get("original_url") or "").strip() == preview_url),
-                chosen,
-            )
-        media_id = esc(chosen.get("id"))
-        alt = "Ausgewähltes Vorschaubild" if selected == str(chosen.get("id") or "") else "Hausbild"
-        return f'<img src="media/{media_id}" alt="{alt}" loading="lazy">'
-
-    # Only when no usable local image exists should a remote thumbnail be tried.
     if preview_url.startswith(("https://", "http://")):
         return f'<img src="{esc(preview_url)}" alt="Vorschaubild" loading="lazy">'
     return '<div class="listing-no-image">Noch kein Bild</div>'

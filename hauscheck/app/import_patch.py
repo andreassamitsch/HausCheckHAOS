@@ -79,7 +79,7 @@ async def import_listing_to_pipeline(url: str, preview_image_url: str | None = N
         )
         house_id = str(house["id"])
         set_pipeline_stage(house_id, "created", "ok", "Hausakte wurde angelegt.")
-        set_house_preview(house_id, preview_image_url)
+        set_house_preview(house_id, preview_image_url or (parsed.image_urls[0] if parsed.image_urls else None))
 
         hdir = project_dir(house_id)
         html_path = hdir / "html" / "listing.html"

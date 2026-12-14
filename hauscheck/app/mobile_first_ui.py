@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 import app.modern_ui as modern_ui
 import app.product_ui as product_ui
 from app.house_manage import house_google_maps_link, house_location_card, researched_location
-from app.house_merge import preview_for_dashboard
+from app.house_merge import effective_cover_item, preview_for_dashboard, _selected_image_items
 from app.storage import get_house, list_houses, list_media, list_sources
 from app.ui_helpers import esc, format_datetime, format_eur, house_score_html, house_score_result
 
@@ -178,21 +178,19 @@ def _ordered_images(house_id: str) -> list[dict[str, Any]]:
         return (2, str(item.get("created_at") or ""))
 
     images.sort(key=rank)
+    cover = effective_cover_item(house, _selected_image_items(house_id))
+    if cover:
+        images.sort(key=lambda item: item["id"] != cover["id"])
     return images
 
 
 def _hero_src(house: dict[str, Any]) -> str:
-    images = _ordered_images(str(house.get("id") or ""))
-    selected = str(house.get("preview_media_id") or "")
-    portal_preview = str(house.get("preview_image_url") or "").strip()
-    if images:
-        if not selected and portal_preview:
-            for image in images:
-                if str(image.get("original_url") or "").strip() == portal_preview:
-                    return f'../media/{esc(image.get("id"))}'
-        # Never prefer a hotlink to an already downloaded gallery image.
-        return f'../media/{esc(images[0].get("id"))}'
-    return esc(portal_preview) if portal_preview.startswith(("https://", "http://")) else ""
+    images = _selected_image_items(str(house.get("id") or ""))
+    chosen = effective_cover_item(house, images)
+    if chosen:
+        return f'../media/{esc(chosen["id"])}'
+    preview = str(house.get("preview_image_url") or "").strip()
+    return esc(preview) if preview.startswith(("https://", "http://")) else ""
 
 
 def _score_value(house: dict[str, Any]) -> int:

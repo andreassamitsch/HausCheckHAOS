@@ -17,6 +17,9 @@ class DashboardPreviewTests(unittest.TestCase):
         local_root = patch.object(house_merge, "PROJECTS_DIR", self.root)
         local_root.start()
         self.addCleanup(local_root.stop)
+        sources = patch.object(house_merge, "list_sources", return_value=[])
+        sources.start()
+        self.addCleanup(sources.stop)
         self.house_id = "house-1"
 
     def image(self, media_id: str, original_url: str = "") -> dict:
@@ -93,7 +96,7 @@ class DashboardPreviewTests(unittest.TestCase):
             "id": self.house_id,
             "preview_image_url": "https://broker.example/blocked.jpg",
         }
-        with patch.object(mobile_first_ui, "_ordered_images", return_value=[self.image("gallery")]):
+        with patch.object(mobile_first_ui, "_selected_image_items", return_value=[self.image("gallery")]):
             self.assertEqual(mobile_first_ui._hero_src(house), "../media/gallery")
 
     def test_house_header_respects_downloaded_portal_cover(self) -> None:
@@ -102,7 +105,7 @@ class DashboardPreviewTests(unittest.TestCase):
             "preview_image_url": "https://broker.example/matching.jpg",
         }
         images = [self.image("other"), self.image("match", house["preview_image_url"])]
-        with patch.object(mobile_first_ui, "_ordered_images", return_value=images):
+        with patch.object(mobile_first_ui, "_selected_image_items", return_value=images):
             self.assertEqual(mobile_first_ui._hero_src(house), "../media/match")
 
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.19
+
+- Übersicht und Hausakte verwenden dasselbe Titelbild. Die automatische Auswahl bevorzugt das Titelbild des Originalinserats, auch bei älteren Importen und unterschiedlichen Bildauflösungen.
+- Die autorisierte Hausanalyse kann eine passende Außenansicht wählen, ohne zuvor gewählte Titelbilder zu überschreiben.
+
 ## 0.17.18
 
 - Übersichtlicher App-Rahmen mit fester Navigation für Hausakten, Karte, Suche und Einstellungen.
