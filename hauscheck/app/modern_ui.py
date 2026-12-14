@@ -209,7 +209,7 @@ def modern_layout(title: str, body: str, home_href: str = "./") -> HTMLResponse:
     base = "" if home_href == "./" else home_href if home_href.endswith("/") else home_href + "/"
     section = (
         "map" if title == "Hauskarte" else "search" if title == "Suche" else
-        "settings" if title in {"Einstellungen", "Suchprofile", "Neues Suchprofil", "Suchprofil bearbeiten", "Abgelehnt"} else "home"
+        "settings" if title in {"Einstellungen", "Suchprofile", "Neues Suchprofil", "Suchprofil bearbeiten", "Abgelehnt", "Archiv"} else "home"
     )
     destinations = (
         ("home", home_href, "Hausakten"), ("map", base + "map", "Karte"),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.20
+
+- Importierte Hausakten werden archiviert, wenn alle Inseratsquellen bei zwei getrennten Prüfungen eindeutig abgelaufen sind. Fehlgeschlagene Abrufe und noch online erreichbare Parallelangebote lösen keine Archivierung aus.
+- Das Archiv trennt offline gegangene Inserate von bewusst abgelehnten Objekten.
+
 ## 0.17.19
 
 - Übersicht und Hausakte verwenden dasselbe Titelbild. Die automatische Auswahl bevorzugt das Titelbild des Originalinserats, auch bei älteren Importen und unterschiedlichen Bildauflösungen.
