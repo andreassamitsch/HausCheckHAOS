@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.21
+
+- Karten-Popups zeigen das anklickbare Titelbild statt des langen Inseratstitels. Adresse, Preis, Wohnfläche, Bewertung und Google Maps bleiben sichtbar.
+
 ## 0.17.20
 
 - Importierte Hausakten werden archiviert, wenn alle Inseratsquellen bei zwei getrennten Prüfungen eindeutig abgelaufen sind. Fehlgeschlagene Abrufe und noch online erreichbare Parallelangebote lösen keine Archivierung aus.

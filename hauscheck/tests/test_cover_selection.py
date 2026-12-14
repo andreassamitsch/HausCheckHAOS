@@ -1,8 +1,10 @@
 """Portal cover ordering, existing snapshot fallback and protected visual selection."""
+import json
 import os
 import tempfile
 import unittest
 
+from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -11,6 +13,7 @@ os.environ["HAUSCHECK_DATA_DIR"] = _TMP.name
 os.environ["HAUSCHECK_API_TOKEN"] = "cover-test-token"
 
 from app.bootstrap import app
+from app.house_manage import update_house_details
 from app.house_merge import preview_for_dashboard, set_preview_media
 from app.parser import cover_photo_key, parse_willhaben
 from app.storage import add_media, create_house, create_source, get_house, project_dir
@@ -54,6 +57,23 @@ class CoverTest(unittest.TestCase):
         self.assertIn(f'aria-label="Galerie öffnen"><img src="../media/{self.good}"', detail)
         set_preview_media(self.hid, self.bad)
         self.assertIn(f'src="media/{self.bad}"', preview_for_dashboard(get_house(self.hid)))
+
+    def test_map_reuses_title_image_and_preserves_a_manual_override(self):
+        update_house_details(self.hid, {"exact_address": "Testweg 2, 1234 Testort"})
+
+        def map_cover(hid):
+            response = self.client.get("/map", headers={"X-Ingress-Path": "/api/hassio_ingress/test"})
+            data = BeautifulSoup(response.text, "html.parser").select_one("#hc-map-data").string
+            return next(house["cover_media_id"] for house in json.loads(data) if house["id"] == hid)
+
+        self.assertEqual(map_cover(self.hid), self.good)
+        set_preview_media(self.hid, self.bad)
+        self.assertEqual(map_cover(self.hid), self.bad)
+        self.assertEqual(self.client.get(f"/media/{self.bad}").status_code, 200)
+
+        no_cover = create_house({"title": "Haus ohne lokale Bilder"})["id"]
+        update_house_details(no_cover, {"exact_address": "Testweg 4, 1234 Testort"})
+        self.assertIsNone(map_cover(no_cover))
 
     def test_automation_cannot_replace_a_saved_choice_or_choose_other_houses_image(self):
         self.assertEqual(self.client.get(self.url).status_code, 401)

@@ -523,10 +523,13 @@ def effective_cover_item(house: dict[str, Any], items: list[dict[str, Any]]) -> 
     return choose([str(house.get("preview_image_url") or "")]) or items[0]
 
 
+def effective_local_cover(house: dict[str, Any]) -> dict[str, Any] | None:
+    return effective_cover_item(house, _selected_image_items(str(house.get("id") or "")))
+
+
 def preview_for_dashboard(house: dict[str, Any]) -> str:
     """Render the same cover as the detail page and keep it local where possible."""
-    house_id = str(house.get("id") or "")
-    chosen = effective_cover_item(house, _selected_image_items(house_id))
+    chosen = effective_local_cover(house)
     if chosen:
         alt = "Ausgewähltes Vorschaubild" if house.get("preview_media_id") == chosen["id"] else "Hausbild"
         return f'<img src="media/{esc(chosen["id"])}" alt="{alt}" loading="lazy">'
