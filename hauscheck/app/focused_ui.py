@@ -161,10 +161,16 @@ def _deduplicated_candidates(candidates: list[dict[str, Any]]) -> list[dict[str,
     return result
 
 
+def _is_offline_archive(house: dict[str, Any]) -> bool:
+    return str(house.get("rejection_reason") or "").startswith("Veralteter Eintrag: ")
+
+
+
 def _house_card(house: dict[str, Any], *, rejected: bool = False) -> str:
     house_id = str(house.get("id") or "")
     score = house_score_result(house)
     status = get_pipeline_status(house_id)
+    offline = rejected and _is_offline_archive(house)
     if rejected:
         actions = f"""
         <div class="house-actions">
@@ -190,7 +196,8 @@ def _house_card(house: dict[str, Any], *, rejected: bool = False) -> str:
         <div class="muted">{esc(house.get('location_text') or 'Lage unbekannt')}</div>
         <div class="compact-score"><span class="pill {esc(score.get('pill'))}">{esc(score_source)} {esc(score.get('score'))}/100</span>{_pipeline_badge(status)}</div>
         <p><span class="pill">{money(house.get('price_eur'))}</span><span class="pill">{num(house.get('living_area_m2'), ' m² Wfl.')}</span><span class="pill">{num(house.get('plot_area_m2'), ' m² Grund')}</span><span class="pill">HWB {num(house.get('energy_hwb'))}</span></p>
-        {f'<p class="muted">Abgelehnt: {esc(format_datetime(house.get("rejected_at")))}</p>' if rejected else ''}
+        {f'<p class="muted">{"Inserat offline · archiviert" if offline else "Abgelehnt"}: {esc(format_datetime(house.get("rejected_at")))}</p>' if rejected else ''}
+        {f'<p class="muted">{esc(str(house.get("rejection_reason") or "").removeprefix("Veralteter Eintrag: "))}</p>' if offline else ''}
         {actions}
       </div>
     </article>
@@ -379,6 +386,10 @@ def register_focused_ui(app: FastAPI) -> None:
                 "UPDATE search_candidates SET status = 'imported', decision = 'imported', rejected_at = NULL, rejection_reason = NULL WHERE imported_house_id = ?",
                 (house_id,),
             )
+            con.execute(
+                "DELETE FROM house_listing_availability WHERE source_id IN (SELECT id FROM listing_sources WHERE house_id = ?)",
+                (house_id,),
+            )
             con.commit()
         return RedirectResponse("../../rejected", status_code=303)
 
@@ -401,18 +412,23 @@ def register_focused_ui(app: FastAPI) -> None:
 
     @app.get("/rejected", response_class=HTMLResponse)
     def rejected_objects() -> HTMLResponse:
-        houses = _rejected_houses()
+        archived = _rejected_houses()
+        offline = [house for house in archived if _is_offline_archive(house)]
+        houses = [house for house in archived if not _is_offline_archive(house)]
         candidates = _deduplicated_candidates([candidate for candidate in _candidate_rows(("rejected",)) if not candidate.get("imported_house_id")])
         body = f"""
         {FOCUS_CSS}
         <nav class="app-toolbar"><a class="icon-button" href="./" title="Hausakten" aria-label="Hausakten">🏠</a><a class="icon-button" href="search" title="Suche" aria-label="Suche">🔍</a></nav>
+        <div class="page-heading"><div><h1>Archiv</h1><p>Hausakten, Fotos und Bewertungen bleiben erhalten.</p></div></div>
+        <h2>Offline-Inserate</h2>
+        <p class="muted">Nicht mehr veröffentlicht; das bedeutet nicht unbedingt verkauft.</p>
+        <div class="house-grid">{''.join(_house_card(house, rejected=True) for house in offline) if offline else '<div class="card muted">Keine archivierten Offline-Inserate.</div>'}</div>
         <h2>Abgelehnte Objekte</h2>
-        <p class="muted">Abgelehnte Hausakten bleiben erhalten und können wiederhergestellt oder endgültig gelöscht werden.</p>
         <div class="house-grid">{''.join(_house_card(house, rejected=True) for house in houses) if houses else '<div class="card muted">Keine abgelehnten Hausakten.</div>'}</div>
         <h2>Abgelehnte Kandidaten</h2>
         <div class="listing-stack">{''.join(_candidate_card(candidate, rejected=True) for candidate in candidates) if candidates else '<div class="card muted">Keine abgelehnten Kandidaten.</div>'}</div>
         """
-        return layout("Abgelehnt", body, home_href="./")
+        return layout("Archiv", body, home_href="./")
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_home() -> HTMLResponse:

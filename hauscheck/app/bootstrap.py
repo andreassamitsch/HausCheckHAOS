@@ -199,3 +199,7 @@ register_house_map(app)
 # Title-image preview/selection for the authorized visual analysis workflow.
 from app.cover_api import register_cover_api
 register_cover_api(app)
+
+# Archived when every listing source is explicitly offline on two separate checks.
+from app.listing_availability import register_listing_availability
+register_listing_availability(app)

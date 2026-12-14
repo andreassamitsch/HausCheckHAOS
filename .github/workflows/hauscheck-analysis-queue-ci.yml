@@ -43,6 +43,7 @@ jobs:
           python -m unittest discover -s tests -p "test_house_map.py" -v
           python -m unittest discover -s tests -p "test_workspace_ui.py" -v
           python -m unittest discover -s tests -p "test_cover_selection.py" -v
+          python -m unittest discover -s tests -p "test_listing_availability.py" -v
       - name: Verify startup registration
         working-directory: hauscheck
         env:
