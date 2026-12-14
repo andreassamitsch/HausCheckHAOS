@@ -26,7 +26,7 @@
     return n;
   }
 
-  function detail(item) {
+  function detail(item, inPopup = false) {
     const href = "houses/" + encodeURIComponent(item.id);
     const el = node("article", "hc-map-object");
     const title = node("a", "hc-map-title", item.title);
@@ -36,6 +36,14 @@
     if (Number.isFinite(item.area) && item.area > 0) facts.push(number.format(item.area) + " m²");
     if (Number.isFinite(item.score)) facts.push(item.score + "/100" + (item.provisional ? " vorläufig" : ""));
     el.append(node("div", "hc-map-facts", facts.join(" · ")));
+    if (inPopup && item.address) {
+      const maps = node("a", "hc-map-external", "Google Maps ↗");
+      const query = /(?:Österreich|Austria)/i.test(item.address) ? item.address : item.address + ", Österreich";
+      maps.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(query);
+      maps.target = "_blank";
+      maps.rel = "noopener noreferrer";
+      el.append(maps);
+    }
     return el;
   }
 
@@ -91,7 +99,7 @@
       const badge = node("span", "hc-price-pin", shortPrice + (entries.length > 1 ? " +" + (entries.length - 1) : ""));
       const html = L.divIcon({className: "hc-map-marker", html: badge, iconSize: [92, 40], iconAnchor: [46, 40], popupAnchor: [0, -37]});
       const popup = node("div", "hc-map-popup");
-      for (const item of entries) popup.append(detail(item));
+      for (const item of entries) popup.append(detail(item, true));
       const marker = L.marker(point, {icon: html, title: entries.map(h => h.title + " · " + h.price_text).join(" / ")});
       marker.bindPopup(popup, {maxWidth: 285, minWidth: 180}).addTo(markers);
       marker.getElement()?.setAttribute("aria-label", marker.options.title);
