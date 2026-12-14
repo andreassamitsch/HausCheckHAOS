@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -7,11 +8,10 @@ from fastapi.responses import HTMLResponse
 
 import app.modern_ui as modern_ui
 import app.product_ui as product_ui
-from app.house_manage import house_google_maps_link, house_location_card
+from app.house_manage import house_google_maps_link, house_location_card, researched_location
 from app.house_merge import preview_for_dashboard
-from app.pipeline_status import get_pipeline_status
 from app.storage import get_house, list_houses, list_media, list_sources
-from app.ui_helpers import esc, format_datetime, house_score_html, house_score_result
+from app.ui_helpers import esc, format_datetime, format_eur, house_score_html, house_score_result
 
 
 MOBILE_FIRST_CSS = r"""
@@ -215,7 +215,7 @@ def _filter_and_sort(
     for house in houses:
         searchable = " ".join(
             str(house.get(key) or "")
-            for key in ("title", "location_text", "heating", "notes")
+            for key in ("title", "exact_address", "researched_area", "location_text", "heating", "notes")
         ).lower()
         if needle and needle not in searchable:
             continue
@@ -261,29 +261,28 @@ def _filter_and_sort(
 def _house_card(house: dict[str, Any]) -> str:
     house_id = str(house.get("id") or "")
     score = house_score_result(house)
-    status = get_pipeline_status(house_id)
-    preview = preview_for_dashboard(house)
+    preview = preview_for_dashboard(house).replace(
+        '<div class="listing-no-image">Noch kein Bild</div>',
+        f'<div class="listing-no-image" aria-label="Kein Bild vorhanden">{modern_ui.icon("home")}</div>',
+    )
+    facts = " · ".join(
+        text for key, suffix in (("living_area_m2", " m² Wohnfl."), ("plot_area_m2", " m² Grund"))
+        if _number(house.get(key)) not in (None, 0)
+        for text in (modern_ui.main.num(house.get(key), suffix),)
+    )
     return f"""
-    <article class="card house-card">
-      <a class="house-card-media" href="houses/{esc(house_id)}">{preview}</a>
+    <article class="card house-card hc-list-card">
+      <a class="house-card-media" href="houses/{esc(house_id)}" tabindex="-1" aria-hidden="true">{preview}</a>
       <div class="house-card-content">
         <a class="house-card-title" href="houses/{esc(house_id)}"><h3>{esc(house.get('title'))}</h3></a>
-        <div class="muted">{esc(house.get('location_text') or 'Lage unbekannt')}</div>
-        <div class="house-card-meta">
-          <span class="pill {esc(score.get('pill'))}">{'KI' if score.get('source') == 'ai' else 'Vorprüfung'} {esc(score.get('score'))}/100</span>
-          {product_ui._pipeline_badge(status)}
-          <span class="pill">{modern_ui.main.money(house.get('price_eur'))}</span>
-          <span class="pill">{modern_ui.main.num(house.get('living_area_m2'),' m² Wfl.')}</span>
-          <span class="pill">{modern_ui.main.num(house.get('plot_area_m2'),' m² Grund')}</span>
-          <span class="pill">HWB {modern_ui.main.num(house.get('energy_hwb'))}</span>
-          {house_google_maps_link(house)}
+        <p class="hc-card-location">{esc(house.get('location_text') or 'Lage unbekannt')}</p>
+        <div class="hc-card-price-line"><strong>{esc(format_eur(house.get('price_eur'), 'Preis auf Anfrage'))}</strong>
+          <span class="pill {esc(score.get('pill'))}" title="{'KI-Bewertung' if score.get('source') == 'ai' else 'Vorläufige Bewertung'}">{esc(score.get('score'))}/100{' *' if score.get('source') != 'ai' else ''}</span>
         </div>
-        <div class="muted house-card-time">Importiert: {esc(format_datetime(house.get('created_at')))}</div>
-        <div class="house-card-actions">
-          <a class="button secondary" href="houses/{esc(house_id)}">Hausakte öffnen</a>
-          <form class="reject-form" method="post" action="houses/{esc(house_id)}/reject" data-no-loading="true" onsubmit="return confirm('Dieses Objekt als abgelehnt markieren?');">
-            <button class="reject-button" type="submit" title="Ablehnen" aria-label="Ablehnen">{modern_ui.icon('trash')}</button>
-          </form>
+        {f'<p class="hc-card-facts">{facts}</p>' if facts else ''}
+        <div class="hc-card-links">
+          {house_google_maps_link(house, compact=True)}
+          <a class="hc-card-link" href="houses/{esc(house_id)}">Öffnen {modern_ui.icon('forward')}</a>
         </div>
       </div>
     </article>
@@ -502,59 +501,101 @@ def register_mobile_first_ui(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="Hausakte nicht gefunden")
         images = _ordered_images(house_id)
         hero = _hero_src(house)
+        hid = esc(house_id)
         hero_button = (
-            f'<button class="object-hero-trigger js-lightbox" type="button" aria-label="Galerie öffnen"><img src="{hero}" alt="Titelbild der Hausakte"><span class="hero-gallery-hint">{modern_ui.icon("image")} {len(images) or 1} Bilder</span></button>'
-            if hero
-            else '<div style="height:220px"></div>'
+            f'<button class="object-hero-trigger js-lightbox" type="button" aria-label="Galerie öffnen"><img src="{hero}" alt="Titelbild der Hausakte"><span class="hero-gallery-hint">{modern_ui.icon("image")} {len(images) or 1} {"Bilder" if len(images) > 1 else "Bild"}</span></button>'
+            if hero else ""
         )
-        hero_html = f"""
-        <div class="object-hero">
-          {hero_button}
-          <div class="object-hero-meta">
-            <span class="hero-meta-chip location">{esc(house.get('location_text') or 'Lage unbekannt')}</span>
-            <span class="hero-meta-chip">{modern_ui.main.money(house.get('price_eur'))}</span>
-            <span class="hero-meta-chip">{modern_ui.main.num(house.get('living_area_m2'),' m² Wfl.')}</span>
-            <span class="hero-meta-chip">{modern_ui.main.num(house.get('plot_area_m2'),' m² Grund')}</span>
-            <span class="hero-meta-chip">HWB {modern_ui.main.num(house.get('energy_hwb'))}</span>
-            {house_google_maps_link(house, hero=True)}
-          </div>
-        </div>
-        <div class="object-heading"><h1>{esc(house.get('title'))}</h1></div>
-        """
+        location = researched_location(house)
+        listed_place = str(house.get("location_text") or "")
+        address = location["exact_address"] or listed_place or "Lage unbekannt"
+        if location["exact_address"] and listed_place and not re.search(r"\b\d{4}\s+\D", address):
+            if listed_place.casefold() not in address.casefold():
+                address += f", {listed_place}"
+        facts = " · ".join(
+            modern_ui.main.num(house.get(key), suffix) for key, suffix in
+            (("living_area_m2", " m² Wohnfläche"), ("plot_area_m2", " m² Grund"))
+            if _number(house.get(key)) not in (None, 0)
+        )
         sources = list_sources(house_id)
-        refresh_info = ""
-        if house.get("last_refreshed_at"):
-            refresh_info = f'<p class="muted">Zuletzt aktualisiert: {esc(format_datetime(house.get("last_refreshed_at")))} · {esc(house.get("last_refresh_summary") or "")}</p>'
+        from app.analysis_package import load_analysis
+
+        score = house_score_result(house)
+        analysis = load_analysis(house_id) or {}
+        advice = " ".join(str(analysis.get("recommendation") or "").split())
+        if len(advice) > 200:
+            advice = advice[:197].rsplit(" ", 1)[0] + " …"
+        brief = f'<p class="hc-advice"><strong>Empfehlung:</strong> {esc(advice)}</p>' if advice else ""
+        score_badge = f'<span class="pill {esc(score.get("pill"))}">{esc(score.get("score"))}/100{" vorläufig" if score.get("source") != "ai" else ""}</span>'
+        refresh_info = (
+            f'<p class="muted">Zuletzt neu eingelesen: {esc(format_datetime(house.get("last_refreshed_at")))} · {esc(house.get("last_refresh_summary") or "")}</p>'
+            if house.get("last_refreshed_at") else ""
+        )
         body = f"""
-        {hero_html}
-        <div class="detail-toolbar">
-          <form method="post" action="{esc(house_id)}/refresh" data-loading="Inseratsdaten und Medien werden aktualisiert …"><button type="submit">{modern_ui.icon('refresh')} Aktualisieren</button></form>
-          <a class="button secondary" href="{esc(house_id)}/merge">{modern_ui.icon('merge')} Zusammenlegen</a>
-          <a class="button secondary" href="{esc(house_id)}/cover">{modern_ui.icon('image')} Titelbild</a>
-          <a class="button secondary" href="{esc(house_id)}/edit">{modern_ui.icon('edit')} Bearbeiten</a>
-        </div>
-        {house_location_card(house)}
-        {refresh_info}
-        <div class="two-column">
-          <div>
-            <div class="card"><h2>Bewertung</h2>{house_score_html(house)}</div>
-            <div class="section">{product_ui.analysis_card_html(house_id)}</div>
+        <div class="hc-detail">
+          <div class="hc-detail-kicker">
+            <a href="../">{modern_ui.icon('back')} Hausakten</a>
+            <a href="{hid}/edit">{modern_ui.icon('edit')} Bearbeiten</a>
           </div>
-          <div>
-            <div class="card"><h2>Eckdaten</h2>{modern_ui._facts_html(house)}</div>
-            <div class="section">{product_ui.pipeline_card_html(house_id)}</div>
+          <div class="hc-detail-intro {'has-image' if hero else 'no-image'}">
+            <div class="object-heading">
+              <h1>{esc(house.get('title'))}</h1>
+              <p class="muted">{esc(address)}</p>
+              <div class="hc-detail-price">{esc(format_eur(house.get('price_eur'), 'Preis auf Anfrage'))}</div>
+              <div class="hc-detail-facts">{facts}</div>
+              <div class="object-hero-meta hc-detail-meta">{score_badge}{house_google_maps_link(house, hero=True)}</div>
+            </div>
+            {f'<div class="object-hero">{hero_button}</div>' if hero else ''}
+          </div>
+          <nav class="hc-jump" aria-label="In dieser Hausakte">
+            <a href="#hausstandort">Standort</a><a href="#hc-bewertung">Bewertung</a>
+            <a href="#hc-bilder">Bilder ({len(images)})</a><a href="#hc-quellen">Quellen ({len(sources)})</a>
+          </nav>
+          <div class="hc-details-stack">
+            {house_location_card(house)}
+            <section class="two-column" id="hc-bewertung" aria-label="Bewertung und Eckdaten">
+              <div>
+                <div class="card"><h2>Bewertung</h2>{house_score_html(house, compact=True)}{brief}</div>
+                <details class="card hc-accordion">
+                  <summary>Analyse und Kosten im Detail</summary>
+                  {product_ui.analysis_card_html(house_id)}
+                </details>
+              </div>
+              <details class="card hc-accordion hc-facts-detail">
+                <summary>Alle Eckdaten</summary>
+                {modern_ui._facts_html(house)}
+              </details>
+            </section>
+            <section id="hc-bilder" aria-labelledby="hc-bilder-heading">
+              <div class="section-title"><h2 id="hc-bilder-heading">Bilder</h2><a class="button ghost" href="{hid}/cover">{modern_ui.icon('image')} Titelbild wählen</a></div>
+              {_gallery_html(house_id)}
+            </section>
+            <section id="hc-quellen" aria-labelledby="hc-quellen-heading">
+              <div class="section-title"><h2 id="hc-quellen-heading">Inseratsquellen</h2><span class="pill">{len(sources)} Quelle(n)</span></div>
+              <div class="hc-source-list">{modern_ui._sources_html(house_id)}</div>
+              <details class="card hc-accordion">
+                <summary>PDF-Exposé und Notizen</summary>
+                <div class="grid">
+                  <div><h3>Exposé ergänzen</h3><form method="post" action="{hid}/expose" enctype="multipart/form-data" data-loading="Exposé wird ausgewertet …"><input type="file" name="file" accept=".pdf,application/pdf" aria-label="PDF-Exposé" required><button type="submit">PDF hochladen</button></form></div>
+                  <div><h3>Notizen</h3><p>{esc(house.get('notes') or 'Noch keine Notizen.')}</p><a class="button secondary" href="{hid}/edit">Bearbeiten</a></div>
+                </div>
+              </details>
+            </section>
+            <details class="card hc-accordion" id="hc-verwalten">
+              <summary>Hausakte verwalten</summary>
+              <div class="hc-compact-actions">
+                <form method="post" action="{hid}/refresh" data-loading="Inserat wird neu eingelesen …"><button type="submit">{modern_ui.icon('refresh')} Inserat neu einlesen</button></form>
+                <a class="button secondary" href="{hid}/merge">{modern_ui.icon('merge')} Zusammenlegen</a>
+              </div>
+              {refresh_info}
+              <details class="hc-accordion"><summary>Analyse- und Importstatus</summary>{product_ui.pipeline_card_html(house_id)}</details>
+              <div class="section">{product_ui.diagnostics_html(house_id)}</div>
+              <details class="hc-accordion"><summary>Ablehnen oder löschen</summary>
+                <div class="action-row"><form method="post" action="{hid}/reject" data-no-loading="true" onsubmit="return confirm('Objekt als abgelehnt markieren?');"><button class="secondary" type="submit">Ablehnen</button></form><form method="post" action="{hid}/delete" data-loading="Hausakte wird gelöscht …" onsubmit="return confirm('Hausakte inklusive aller Daten endgültig löschen?');"><button class="danger" type="submit">Endgültig löschen</button></form></div>
+              </details>
+            </details>
           </div>
         </div>
-        <div class="section-title"><h2>Bilder</h2><a class="button ghost" href="{esc(house_id)}/cover">{modern_ui.icon('image')} Titelbild wählen</a></div>
-        {_gallery_html(house_id)}
-        <div class="section-title"><h2>Inseratsquellen</h2><span class="pill">{len(sources)} Quelle(n)</span></div>
-        {modern_ui._sources_html(house_id)}
-        <div class="section grid">
-          <div class="card"><h2>Exposé ergänzen</h2><p class="muted">PDF hochladen und erkannte Daten, Pläne und Bilder ergänzen.</p><form method="post" action="{esc(house_id)}/expose" enctype="multipart/form-data" data-loading="Exposé wird ausgewertet …"><input type="file" name="file" accept=".pdf,application/pdf" required><button type="submit">PDF hochladen</button></form></div>
-          <div class="card"><h2>Notizen</h2><p>{esc(house.get('notes') or 'Noch keine Notizen.')}</p><a class="button secondary" href="{esc(house_id)}/edit">Bearbeiten</a></div>
-        </div>
-        <div class="section">{product_ui.diagnostics_html(house_id)}</div>
-        <div class="section card danger-zone"><details><summary><strong>Weitere Aktionen</strong></summary><p class="muted">Objekt ablehnen oder endgültig löschen.</p><div class="action-row"><form method="post" action="{esc(house_id)}/reject" data-no-loading="true" onsubmit="return confirm('Objekt als abgelehnt markieren?');"><button class="secondary" type="submit">Ablehnen</button></form><form method="post" action="{esc(house_id)}/delete" data-loading="Hausakte wird gelöscht …" onsubmit="return confirm('Hausakte inklusive aller Daten endgültig löschen?');"><button class="danger" type="submit">Endgültig löschen</button></form></div></details></div>
         {_lightbox_html()}
         """
         return modern_ui.modern_layout(str(house.get("title") or "Hausakte"), body, home_href="../../")

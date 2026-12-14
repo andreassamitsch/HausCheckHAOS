@@ -20,6 +20,7 @@ APP_ROUTE_MARKERS = (
     "/search",
     "/settings",
     "/rejected",
+    "/map",
     "/import",
     "/media/",
     "/github",
@@ -43,7 +44,7 @@ EXTRA_CSS = """
 INGRESS_LINK_SCRIPT = r"""
 <script id="hauscheck-ingress-link-fix">
 (() => {
-  const markers = ["/houses/", "/search", "/settings", "/rejected", "/import", "/media/", "/github", "/manual", "/chatgpt"];
+  const markers = ["/houses/", "/search", "/settings", "/rejected", "/map", "/import", "/media/", "/github", "/manual", "/chatgpt"];
   const pathname = window.location.pathname.replace(/\/+$/, "");
   let markerIndex = -1;
   for (const marker of markers) {

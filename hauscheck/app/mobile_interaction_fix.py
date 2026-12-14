@@ -167,7 +167,7 @@ html,body { max-width:100%; overflow-x:hidden; }
   const initialize = () => {
     const panel = document.querySelector('.filter-panel');
     const grid = document.querySelector('.house-grid');
-    if (!panel || !grid) return;
+    if (!panel || !grid || document.querySelector('.hc-dashboard-filter')) return;
 
     const current = normalizedSearch(new URLSearchParams(window.location.search));
     if (current) {

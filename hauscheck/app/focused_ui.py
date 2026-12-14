@@ -418,10 +418,10 @@ def register_focused_ui(app: FastAPI) -> None:
     def settings_home() -> HTMLResponse:
         body = f"""
         {FOCUS_CSS}
-        <nav class="app-toolbar"><a class="icon-button" href="./" title="Hausakten" aria-label="Hausakten">🏠</a></nav>
-        <h2>Einstellungen</h2>
-        <div class="settings-list">
-          <a class="card" href="settings/search" style="text-decoration:none;color:inherit"><h3>🔍 Suchprofile</h3><p class="muted">Regionen, Filter, Intervall und Automatikmodus verwalten.</p></a>
+        <div class="page-heading"><div><h1>Einstellungen</h1><p>Suche, Archiv und App verwalten.</p></div></div>
+        <div class="settings-list hc-settings-overview">
+          <a class="card" href="settings/search"><h3>Suchprofile →</h3><p>Regionen, Filter und automatische Suche einstellen.</p></a>
+          <a class="card" href="rejected"><h3>Archiv →</h3><p>Abgelehnte Hausakten und Suchtreffer wiederfinden.</p></a>
         </div>
         """
         return layout("Einstellungen", body, home_href="../")

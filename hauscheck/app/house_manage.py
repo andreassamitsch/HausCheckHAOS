@@ -171,7 +171,7 @@ def _location_basis_html(basis: str) -> str:
     return "".join(pieces)
 
 
-def house_google_maps_link(house: dict[str, Any], *, hero: bool = False) -> str:
+def house_google_maps_link(house: dict[str, Any], *, hero: bool = False, compact: bool = False) -> str:
     loc = researched_location(house)
     if loc["exact_address"]:
         query, kind, label = loc["exact_address"], "exact", "Google Maps"
@@ -186,6 +186,8 @@ def house_google_maps_link(house: dict[str, Any], *, hero: bool = False) -> str:
     if not re.search(r"\b(?:österreich|austria)\b", query, flags=re.IGNORECASE):
         query += ", Österreich"
     url = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": query})
+    if compact:
+        label = {"exact": "Google Maps", "approximate": "Maps · ungefähr", "listing": "Maps · Inseratsort"}[kind]
     css = "hero-meta-chip" if hero else "pill"
     precision = {"exact": "Bestätigte Adresse", "approximate": "Ungefähre Lage", "listing": "Nur Ortsangabe des Inserats"}[kind]
     return (
@@ -204,7 +206,7 @@ def house_location_card(house: dict[str, Any]) -> str:
     else:
         label, value = "Noch nicht ermittelt", None
     detail = f" · <strong>{esc(value)}</strong>" if value else ""
-    basis = f'<p class="muted" style="overflow-wrap:anywhere">Beleg: {_location_basis_html(loc["basis"])}</p>' if loc["basis"] else ""
+    basis = f'<details class="hc-accordion"><summary>Standortbeleg</summary><p class="muted" style="overflow-wrap:anywhere">{_location_basis_html(loc["basis"])}</p></details>' if loc["basis"] else ""
     return f"""
     <section class="card" id="hausstandort" aria-labelledby="hausstandort-heading">
       <h2 id="hausstandort-heading">Standort des Hauses</h2>

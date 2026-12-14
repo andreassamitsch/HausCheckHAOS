@@ -11,6 +11,7 @@ import app.mobile_first_ui as mobile_first_ui
 import app.mobile_layout_state_fix as layout_state
 import app.modern_ui as modern_ui
 from app.storage import list_houses
+from app.ui_helpers import esc
 
 
 def _methods(route: Any) -> set[str]:
@@ -55,19 +56,43 @@ def register_dashboard_redirect_fix(app: FastAPI) -> None:
         )
         candidate_count = modern_ui._candidate_count()
         candidate_link = (
-            f'<a class="candidate-mini" href="search">{modern_ui.icon("search")}<strong>{candidate_count}</strong> nicht importierte Kandidaten anzeigen</a>'
-            if candidate_count
-            else ""
+            f'<a class="hc-work-queue" href="search"><strong>{candidate_count} offene Suchtreffer</strong><span>Prüfen →</span></a>'
+            if candidate_count else ""
         )
+        sorts = (
+            ("created_desc", "Neueste"), ("score_desc", "Bester Score"), ("price_asc", "Preis ↑"),
+            ("price_desc", "Preis ↓"), ("created_asc", "Älteste"), ("score_asc", "Score ↑"),
+            ("location_asc", "Ort A–Z"), ("hwb_asc", "HWB ↑"), ("living_desc", "Wohnfläche ↓"),
+            ("plot_desc", "Grundfläche ↓"),
+        )
+        options = "".join(f'<option value="{key}" {"selected" if key == sort else ""}>{name}</option>' for key, name in sorts)
+        filter_count = sum(v is not None for v in (min_score, max_price, max_hwb))
         body = f"""
-        <div class="page-heading">
+        <div class="hc-board-heading">
           <div><h1>Hausakten</h1><p>{len(houses)} aktive Objekte</p></div>
-          <div class="page-actions"><a class="button secondary" href="map">{modern_ui.icon('map')} Karte</a><a class="button secondary" href="search">{modern_ui.icon('search')} Suche</a><a class="button" href="import">{modern_ui.icon('plus')} Inserat</a></div>
+          <a class="button" href="import">{modern_ui.icon('plus')} Inserat hinzufügen</a>
         </div>
         {candidate_link}
-        {layout_state._filter_panel_with_reset(sort, q, min_score, max_price, max_hwb)}
-        <p class="muted results-note">{len(filtered)} von {len(houses)} Hausakten angezeigt</p>
-        <div class="house-grid">{''.join(mobile_first_ui._house_card(house) for house in filtered) if filtered else '<div class="card empty-state"><h2>Keine passenden Hausakten</h2><p class="muted">Filter zurücksetzen oder Suche anpassen.</p></div>'}</div>
+        <form class="hc-dashboard-filter" method="get" action="">
+          <div class="hc-filter-tools">
+            <input name="q" type="search" aria-label="Hausakten durchsuchen" value="{esc(q)}" placeholder="Ort, Adresse, Titel …">
+            <select name="sort" aria-label="Hausakten sortieren">{options}</select>
+          </div>
+          <details class="card filter-panel">
+            <summary><span class="filter-summary">{modern_ui.icon('settings')}<strong>Weitere Filter</strong><span class="filter-chip" {"hidden" if not filter_count else ""}>{filter_count}</span></span></summary>
+            <div class="filter-body">
+              <div class="filter-grid">
+                <label>Maximalpreis €<input name="max_price" type="number" min="0" value="{esc(max_price if max_price is not None else '')}"></label>
+                <label>Mindestbewertung<input name="min_score" type="number" min="0" max="100" value="{esc(min_score if min_score is not None else '')}"></label>
+                <label>HWB maximal<input name="max_hwb" type="number" min="0" step="0.1" value="{esc(max_hwb if max_hwb is not None else '')}"></label>
+              </div>
+              <div class="filter-actions"><a class="button ghost" href="dashboard/reset">Zurücksetzen</a></div>
+            </div>
+          </details>
+          <div class="hc-no-js-submit"><button type="submit">Anwenden</button></div>
+        </form>
+        <div class="hc-results-bar"><p class="muted results-note" aria-live="polite">{len(filtered)} von {len(houses)} Hausakten · * vorläufig</p><a href="rejected">Archiv</a></div>
+        <div class="house-grid">{''.join(mobile_first_ui._house_card(house) for house in filtered) if filtered else '<div class="card empty-state"><h2>Keine passenden Hausakten</h2><p class="muted">Suche oder Filter anpassen.</p><a class="button secondary" href="dashboard/reset">Filter zurücksetzen</a></div>'}</div>
         """
         response = modern_ui.modern_layout("Hausakten", body, home_href="./")
         response.set_cookie(
