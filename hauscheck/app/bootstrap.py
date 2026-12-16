@@ -200,6 +200,10 @@ register_house_map(app)
 from app.cover_api import register_cover_api
 register_cover_api(app)
 
+# Reversible selection of confirmed stock and sample images.
+from app.media_visibility import register_media_visibility
+register_media_visibility(app)
+
 # Archived when every listing source is explicitly offline on two separate checks.
 from app.listing_availability import register_listing_availability
 register_listing_availability(app)

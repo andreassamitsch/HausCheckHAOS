@@ -55,6 +55,10 @@ Die Funktion **Zusammenlegen** ist direkt in der oberen Aktionsleiste jeder Haus
 
 Über die Aktion **Titelbild** wird ein Galeriebild als Vorschaubild ausgewählt. Die normale Bildergalerie bleibt frei von zusätzlichen Schaltflächen. Über **Automatische Auswahl** kann die feste Auswahl aufgehoben werden.
 
+## Musterbilder ausblenden
+
+Unter **Bilder → Bilder verwalten** mehrere Bilder markieren und **Ausgewählte ausblenden** wählen. Ausgeblendete Fotos bleiben gespeichert, erscheinen aber nicht mehr in Galerie, Titelbildauswahl, Karten- und Listenvorschau oder in neu erstellten Analysepaketen. Im gleichen Dialog lassen sie sich unter **Ausgeblendete Bilder** wieder einblenden. Eine neue Variante derselben bekannten Foto-URL bleibt ausgeblendet.
+
 ## Hausakte bearbeiten
 
 Die Aktion **Bearbeiten** öffnet ein eigenes Formular für Titel, Lage, Preis, Flächen, Zimmer, Baujahr, HWB, fGEE, Heizung und Notizen.

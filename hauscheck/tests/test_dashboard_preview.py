@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import app.house_merge as house_merge
 import app.mobile_first_ui as mobile_first_ui
+from app import storage
 
 
 class DashboardPreviewTests(unittest.TestCase):
@@ -14,6 +15,10 @@ class DashboardPreviewTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.root = Path(self.temp_dir.name)
+        db = patch.multiple(storage, DATA_DIR=self.root, DB_PATH=self.root / "hauscheck.db", PROJECTS_DIR=self.root)
+        db.start()
+        self.addCleanup(db.stop)
+        storage.init_storage()
         local_root = patch.object(house_merge, "PROJECTS_DIR", self.root)
         local_root.start()
         self.addCleanup(local_root.stop)

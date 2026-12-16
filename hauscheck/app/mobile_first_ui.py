@@ -10,6 +10,7 @@ import app.modern_ui as modern_ui
 import app.product_ui as product_ui
 from app.house_manage import house_google_maps_link, house_location_card, researched_location
 from app.house_merge import effective_cover_item, preview_for_dashboard, _selected_image_items
+from app.media_visibility import hidden_keys
 from app.storage import get_house, list_houses, list_media, list_sources
 from app.ui_helpers import esc, format_datetime, format_eur, house_score_html, house_score_result
 
@@ -190,7 +191,7 @@ def _hero_src(house: dict[str, Any]) -> str:
     if chosen:
         return f'../media/{esc(chosen["id"])}'
     preview = str(house.get("preview_image_url") or "").strip()
-    return esc(preview) if preview.startswith(("https://", "http://")) else ""
+    return esc(preview) if preview.startswith(("https://", "http://")) and not hidden_keys(str(house.get("id") or "")) else ""
 
 
 def _score_value(house: dict[str, Any]) -> int:

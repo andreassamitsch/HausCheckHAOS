@@ -18,6 +18,7 @@ import app.product_ui as product_ui
 from app.github_auto_export import auto_export_house_to_github
 from app.pipeline_status import set_pipeline_stage
 from app.parser import cover_photo_key, declared_cover_urls
+from app.media_visibility import hidden_keys, is_hidden, visible_images
 from app.storage import (
     PROJECTS_DIR,
     connect,
@@ -401,6 +402,11 @@ def merge_houses(target_house_id: str, source_house_id: str) -> dict[str, Any]:
                 timestamp,
             ),
         )
+        con.execute(
+            "INSERT OR IGNORE INTO hidden_house_images SELECT ?, image_key FROM hidden_house_images WHERE house_id = ?",
+            (target_house_id, source_house_id),
+        )
+        con.execute("DELETE FROM hidden_house_images WHERE house_id = ?", (source_house_id,))
         con.execute("DELETE FROM houses WHERE id = ?", (source_house_id,))
         con.commit()
 
@@ -438,6 +444,8 @@ def set_preview_media(house_id: str, media_id: str | None) -> None:
             raise ValueError("Bild gehört nicht zu dieser Hausakte")
         if media.get("kind") != "image" or media.get("download_status") != "downloaded":
             raise ValueError("Nur ein geladenes Galeriebild kann als Vorschaubild verwendet werden")
+        if is_hidden(house_id, media):
+            raise ValueError("Ausgeblendetes Bild zuerst wieder anzeigen")
     with connect() as con:
         con.execute(
             "UPDATE houses SET preview_media_id = ?, updated_at = ? WHERE id = ?",
@@ -475,7 +483,7 @@ def _selected_image_items(house_id: str) -> list[dict[str, Any]]:
             str(item.get("created_at") or ""),
         )
     )
-    return items
+    return visible_images(house_id, items)
 
 
 @lru_cache(maxsize=256)
@@ -534,7 +542,7 @@ def preview_for_dashboard(house: dict[str, Any]) -> str:
         alt = "Ausgewähltes Vorschaubild" if house.get("preview_media_id") == chosen["id"] else "Hausbild"
         return f'<img src="media/{esc(chosen["id"])}" alt="{alt}" loading="lazy">'
     preview_url = str(house.get("preview_image_url") or "").strip()
-    if preview_url.startswith(("https://", "http://")):
+    if not hidden_keys(str(house.get("id") or "")) and preview_url.startswith(("https://", "http://")):
         return f'<img src="{esc(preview_url)}" alt="Vorschaubild" loading="lazy">'
     return '<div class="listing-no-image">Noch kein Bild</div>'
 

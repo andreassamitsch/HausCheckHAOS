@@ -98,6 +98,13 @@ def init_storage() -> None:
                 FOREIGN KEY(house_id) REFERENCES houses(id)
             );
 
+            CREATE TABLE IF NOT EXISTS hidden_house_images (
+                house_id TEXT NOT NULL,
+                image_key TEXT NOT NULL,
+                PRIMARY KEY (house_id, image_key),
+                FOREIGN KEY(house_id) REFERENCES houses(id)
+            );
+
             CREATE TABLE IF NOT EXISTS field_evidence (
                 id TEXT PRIMARY KEY,
                 house_id TEXT NOT NULL,

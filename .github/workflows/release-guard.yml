@@ -86,6 +86,13 @@ jobs:
       - name: Compile Python modules
         run: python -m compileall -q hauscheck/app hauscheck/tests
 
+      - name: Run photo visibility and cover regression tests
+        env:
+          PYTHONPATH: hauscheck
+        run: |
+          python hauscheck/tests/test_media_visibility.py
+          python hauscheck/tests/test_cover_selection.py
+
       - name: Run update and mail inbox regression tests
         env:
           PYTHONPATH: hauscheck
