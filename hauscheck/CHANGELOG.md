@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.22
+
+- Musterbilder pro Hausakte gesammelt ausblenden und bei Bedarf wieder einblenden. Originaldateien bleiben erhalten.
+- Ausgeblendete Bilder erscheinen weder in Galerie, Vorschauen und Titelbildauswahl noch in neuen KI-Analyseexporten.
+
 ## 0.17.21
 
 - Karten-Popups zeigen das anklickbare Titelbild statt des langen Inseratstitels. Adresse, Preis, Wohnfläche, Bewertung und Google Maps bleiben sichtbar.

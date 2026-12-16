@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.media_visibility import hidden_keys, visible_images
 from app.storage import PROJECTS_DIR, connect, ensure_columns, list_houses, now_iso
 
 
@@ -757,7 +758,7 @@ def ordered_image_items(house_id: str) -> list[dict[str, Any]]:
             """,
             (house_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return visible_images(house_id, [dict(row) for row in rows])
 
 
 def first_local_image_v2(house_id: str) -> str | None:
@@ -776,7 +777,7 @@ def hero_image_v2(house: dict[str, Any]) -> str:
     if images:
         return f"../media/{modern_ui.esc(images[0].get('id'))}"
     preview = str(house.get("preview_image_url") or "").strip()
-    return modern_ui.esc(preview) if preview else ""
+    return modern_ui.esc(preview) if preview and not hidden_keys(house_id) else ""
 
 
 def _resized_jpeg_bytes_v2(path: Path, max_size: int = AI_IMAGE_MAX_SIZE) -> bytes:

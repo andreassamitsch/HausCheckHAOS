@@ -36,6 +36,7 @@ def _cleanup_action(house_id: str) -> str:
       <form method="post" action="{hid}/media/cleanup" data-loading="Bilder werden portalübergreifend verglichen und bereinigt …">
         <button class="secondary" type="submit">Doppelte Bilder bereinigen</button>
       </form>
+      <a class="button secondary" href="{hid}/media-visibility">Bilder verwalten</a>
       <span class="muted">Entfernt gleiche Fotos sowie redundante Raumansichten anderer Inseratanbieter.</span>
     </div>
     """

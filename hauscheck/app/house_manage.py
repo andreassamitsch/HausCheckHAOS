@@ -249,6 +249,7 @@ def delete_house_full(house_id: str) -> None:
     with connect() as con:
         con.execute("DELETE FROM field_evidence WHERE house_id = ?", (house_id,))
         con.execute("DELETE FROM media_assets WHERE house_id = ?", (house_id,))
+        con.execute("DELETE FROM hidden_house_images WHERE house_id = ?", (house_id,))
         con.execute("DELETE FROM listing_sources WHERE house_id = ?", (house_id,))
         con.execute("UPDATE search_candidates SET status = 'new', imported_house_id = NULL WHERE imported_house_id = ?", (house_id,))
         con.execute("DELETE FROM houses WHERE id = ?", (house_id,))

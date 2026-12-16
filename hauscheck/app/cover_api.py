@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.chatgpt_api import check_api_auth, image_as_jpeg_base64, local_media_path
 from app.house_merge import _selected_image_items, effective_cover_item
+from app.media_visibility import is_hidden
 from app.storage import connect, get_house, get_media
 
 
@@ -25,6 +26,8 @@ def _cover_media(house_id: str, media_id: str) -> dict:
     if (not media or media.get("house_id") != house_id or media.get("kind") != "image"
             or media.get("download_status") != "downloaded" or not local_media_path(media)):
         raise HTTPException(404, "Kein geladenes Bild dieser Hausakte")
+    if is_hidden(house_id, media):
+        raise HTTPException(409, "Ausgeblendetes Bild zuerst wieder anzeigen")
     return media
 
 
