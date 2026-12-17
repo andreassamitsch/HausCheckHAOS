@@ -216,6 +216,8 @@ class Session:
         self.pc = self.dc = None
         self.tasks = set()
         self.output_started = False
+        self.output_ready = asyncio.Event()
+        self.task_error = None
         self.last_user = ""
         self.seen = set()
 
@@ -231,6 +233,8 @@ class Session:
         def done(t):
             self.tasks.discard(t)
             if not t.cancelled() and t.exception() is not None:
+                self.task_error = type(t.exception()).__name__
+                print('Echo Live Voice: media/delegation task failed:', self.task_error, flush=True)
                 self.ended.set()
         task.add_done_callback(done)
         return task
@@ -313,6 +317,7 @@ class Session:
                         continue
                     await send(self.writer, "audio-start", {"rate": RATE, "width": 2, "channels": 1})
                     self.output_started = True
+                    self.output_ready.set()
                     for chunk in preroll:
                         await send(self.writer, "audio-chunk", {"rate": RATE, "width": 2, "channels": 1}, chunk)
                     preroll.clear()
