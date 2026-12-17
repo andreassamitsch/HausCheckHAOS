@@ -240,7 +240,10 @@ class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
             channels[0].send(json.dumps(event))
             await asyncio.sleep(.2)
             server.delegate.assert_called_once_with("Wie warm ist es?", None)
-            self.assertTrue(session.output_started)
+            try:
+                await asyncio.wait_for(session.output_ready.wait(), 5)
+            except TimeoutError:
+                self.fail('No remote audio; task error: ' + str(session.task_error))
             session.ended.set()
             await asyncio.wait_for(run, 10)
             self.assertIsNone(server.ACTIVE)
