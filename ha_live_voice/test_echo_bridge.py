@@ -158,7 +158,8 @@ class MemoryWriter:
 class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_bidirectional_media_and_delegation(self):
         # No OpenAI account or real HA action is used in this test.
-        from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+        from aiortc.mediastreams import AudioStreamTrack
         from av import AudioResampler
         import math
 
