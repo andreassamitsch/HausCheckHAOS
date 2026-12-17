@@ -10,11 +10,14 @@ import queue
 import re
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+
+from echo_bridge import start_bridge
 
 VOICES = frozenset("cove juniper maple spruce ember vale breeze arbor sol sonna".split())
 PERSONA = ("Du bist die Live-Stimme des Hausassistenten. Sprich natürliches, zügiges Deutsch "
@@ -405,6 +408,7 @@ def main():
     HOME.chmod(0o700)
     threading.Thread(target=expire, daemon=True).start()
     threading.Thread(target=maintain_warm, daemon=True).start()
+    start_bridge(sys.modules[__name__])
     ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()
 
 if __name__ == "__main__":
