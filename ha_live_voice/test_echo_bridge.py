@@ -175,7 +175,10 @@ class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
         class Tone(AudioStreamTrack):
             async def recv(self):
                 frame = await super().recv()
-                frame.planes[0].update(tone)
+                # The aiortc base track may use 8 kHz, not the Echo's 16 kHz.
+                pcm = b"".join(struct.pack("<h", int(4000 * math.sin(2 * math.pi * 440 * i / frame.sample_rate)))
+                               for i in range(frame.samples))
+                frame.planes[0].update(pcm.ljust(frame.planes[0].buffer_size, bytes(1)))
                 return frame
 
         @remote.on("track")
