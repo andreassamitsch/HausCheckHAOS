@@ -1,0 +1,18 @@
+name: Echo live voice bridge test
+on:
+  push:
+    branches: [echo-live-voice-bridge]
+    paths:
+      - 'ha_live_voice/**'
+      - '.github/workflows/echo-live-bridge-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app and execute original plus new tests
+        run: docker build --progress=plain -t ha-live-voice-echo-test ha_live_voice
