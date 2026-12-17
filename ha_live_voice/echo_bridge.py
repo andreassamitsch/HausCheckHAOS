@@ -164,11 +164,17 @@ def owns(server, sid):
 
 
 def heartbeat(server, sid):
-    with server.LOCK:
+    # A slow household action holds the same lock as the browser handler.
+    # Do not let it block the microphone disconnect / inactivity watchdog.
+    if not server.LOCK.acquire(blocking=False):
+        return True
+    try:
         if not owns(server, sid):
             return False
         server.ACTIVE["seen"] = time.monotonic()
         return True
+    finally:
+        server.LOCK.release()
 
 
 def release(server, sid):
@@ -343,6 +349,7 @@ class Session:
 
         start_task = None
         normal = False
+        stopped_audio = False
         try:
             self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             self.pc.addTrack(Microphone())
@@ -383,19 +390,25 @@ class Session:
             if normal and self.output_started:
                 # The real playback is paced by WebRTC; ten seconds of quiet have elapsed.
                 await send(self.writer, "audio-stop")
+                stopped_audio = True
             elif normal:
                 await send(self.writer, "error", {"code": "stt-no-text-recognized"})
         finally:
             self.cancelled.set()
             self.ended.set()
-            # Close the device link on every outcome: no audio can continue outside this session.
-            self.writer.close()
-            for task in tuple(self.tasks):
+            # Stop the peer first, and finish the Echo's playback even on an error.
+            # Closing the device link then terminates its microphone run.
+            tasks = tuple(self.tasks)
+            for task in tasks:
                 task.cancel()
-            if self.tasks:
-                await asyncio.gather(*tuple(self.tasks), return_exceptions=True)
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
             if self.pc is not None:
                 await self.pc.close()
+            if self.output_started and not stopped_audio and not self.writer.is_closing():
+                with contextlib.suppress(Exception):
+                    await send(self.writer, "audio-stop")
+            self.writer.close()
             if start_task is not None:
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await asyncio.shield(start_task)
@@ -436,7 +449,6 @@ async def connect_once(server, host, name):
                 for task in done:
                     task.result()
             finally:
-                writer.close()
                 for task in (rx, run):
                     if not task.done():
                         task.cancel()
