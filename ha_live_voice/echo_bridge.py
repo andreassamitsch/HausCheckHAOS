@@ -320,7 +320,8 @@ class Session:
                     await send(self.writer, "audio-chunk", {"rate": RATE, "width": 2, "channels": 1}, pcm)
 
     async def run(self):
-        from aiortc import RTCPeerConnection, RTCSessionDescription, AudioStreamTrack
+        from aiortc import RTCPeerConnection, RTCSessionDescription
+        from aiortc.mediastreams import AudioStreamTrack
         from aiortc import RTCConfiguration
         from av import AudioFrame
 
