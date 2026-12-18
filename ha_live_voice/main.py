@@ -125,6 +125,7 @@ class Broker:
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True, bufsize=1)
         self.seq = 0
+        self.prepared_thread = None
         self.incoming = queue.Queue()
         self.events = collections.deque(maxlen=2000)
         threading.Thread(target=self.read, daemon=True).start()
@@ -177,11 +178,21 @@ class Broker:
                 return msg.get("result") or {}
             self.events.append(msg)
 
+    def prepare_thread(self):
+        # A fresh empty thread only. No turn, realtime session, microphone or audio.
+        if self.prepared_thread is None:
+            start = time.monotonic()
+            thread = self.call("thread/start", {"cwd": "/tmp", "modelProvider": "openai",
+                                               "approvalPolicy": "never", "sandbox": "read-only"})
+            self.prepared_thread = thread["thread"]["id"]
+            self.events.clear()
+            print(f"Voice timing: thread_prepare {round((time.monotonic()-start)*1000)} ms", flush=True)
+
     def start(self, offer, voice):
-        thread = self.call("thread/start", {"cwd": "/tmp", "modelProvider": "openai",
-                                           "approvalPolicy": "never", "sandbox": "read-only"})
-        tid = thread["thread"]["id"]
+        self.prepare_thread()
+        tid, self.prepared_thread = self.prepared_thread, None
         self.events.clear()
+        started = time.monotonic()
         self.call("thread/realtime/start", {
             "threadId": tid, "transport": {"type": "webrtc", "sdp": offer},
             "outputModality": "audio", "version": "v3", "voice": voice, "prompt": PERSONA,
@@ -195,6 +206,7 @@ class Broker:
             if event.get("method") == "thread/realtime/sdp":
                 p = event.get("params") or {}
                 if p.get("sdp"):
+                    print(f"Voice timing: realtime_sdp {round((time.monotonic()-started)*1000)} ms", flush=True)
                     return tid, p["sdp"]
 
     def close(self):
@@ -222,7 +234,7 @@ def take_broker():
     return Broker()
 
 def maintain_warm():
-    # Only initialize the local process, never start a voice thread or media session here.
+    # Initialize the local process and (for Echo) an empty thread, never a media session.
     global WARM
     while True:
         try:
@@ -233,6 +245,12 @@ def maintain_warm():
                     elif WARM is None or WARM.proc.poll() is not None:
                         drop_warm()
                         WARM = Broker()
+                        if OPTIONS.get("echo_enabled"):
+                            try:
+                                WARM.prepare_thread()
+                            except Exception as exc:
+                                # Keep the original lazy-start path if thread preparation fails.
+                                print("Empty thread preparation failed:", type(exc).__name__, flush=True)
                         print("Codex voice broker ready (no realtime session)", flush=True)
         except Exception as exc:
             print("Broker preparation failed:", type(exc).__name__, flush=True)
@@ -265,14 +283,55 @@ def read_login(proc):
         SIGNED_CACHE = (0.0, False)
     WARM_WAKE.set()
 
-def delegate(text, conversation):
-    data = payload_for(text, OPTIONS["agent_id"], conversation)
+def conversation_request(text, agent, conversation=None):
+    data = payload_for(text, agent, conversation)
     req = urllib.request.Request("http://supervisor/core/api/conversation/process",
                                  data=json.dumps(data).encode(), method="POST",
                                  headers={"Authorization": "Bearer " + TOKEN,
                                           "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=90) as result:
-        return unpack_response(json.load(result))
+        return json.load(result)
+
+
+def delegate(text, conversation):
+    return unpack_response(conversation_request(text, OPTIONS["agent_id"], conversation))
+
+
+def simple_local_request(text):
+    """Only explicit standalone requests; never infer context or split commands."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    text = " ".join(text.lower().strip().rstrip(".?!").split())
+    if len(text) > 100 or re.search(r"[,;:]|\b(und|oder|wenn|falls|danach|außer|ausser|nicht|kein\w*|dann|aber|weil|bis|nachdem|bevor)\b", text):
+        return False
+    target = r"[\wäöüß-]+(?: [\wäöüß-]+){0,4}"
+    return bool(re.fullmatch(
+        rf"(?:wie (?:warm|kalt) ist es (?:im|in der|in den|am|auf der) {target}|"
+        rf"wie hoch ist die temperatur (?:im|in der|in den|am|auf der) {target}|"
+        rf"(?:schalte|mach(?:e)?) (?:das|die) (?:licht|beleuchtung) (?:im|in der|in den|am|auf der) {target} (?:an|ein|aus))",
+        text))
+
+
+def delegate_echo(text, conversation):
+    # Preserve the configured agent's independent conversation context.
+    # Fall back only if the local agent explicitly matched no intent, i.e.
+    # there was no action. Never retry a failed or uncertain local action.
+    if OPTIONS["agent_id"] != "conversation.home_assistant" and simple_local_request(text):
+        start = time.monotonic()
+        raw = conversation_request(text, "conversation.home_assistant")
+        response = raw.get("response") or {}
+        print(f"Voice timing: local_agent {round((time.monotonic()-start)*1000)} ms", flush=True)
+        if not (response.get("response_type") == "error"
+                and (response.get("data") or {}).get("code") == "no_intent_match"):
+            result = unpack_response(raw)
+            result["conversation_id"] = conversation
+            return result
+    start = time.monotonic()
+    try:
+        return delegate(text, conversation)
+    finally:
+        print(f"Voice timing: configured_agent {round((time.monotonic()-start)*1000)} ms", flush=True)
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
