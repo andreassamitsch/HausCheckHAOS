@@ -19,6 +19,9 @@ from fractions import Fraction
 RATE = 16000
 FRAME = 640                       # 20 ms of signed little-endian mono PCM
 MAX_BUFFER = RATE * 2 * 12         # fail closed instead of truncating speech
+CATCHUP_HIGH = RATE * 2 * 300 // 1000
+CATCHUP_LOW = RATE * 2 * 80 // 1000
+FAST_SAMPLES = 400                # 25 ms -> 20 ms while catching up
 MAX_HEADER = 8192
 MAX_PAYLOAD = 65536
 MAX_SESSION = 15 * 60
@@ -72,6 +75,7 @@ async def send(writer, kind, data=None, pcm=b""):
 class AudioBuffer:
     def __init__(self):
         self.data = bytearray()
+        self.catching_up = False
 
     def feed(self, pcm):
         if not pcm or len(pcm) % 2:
@@ -84,6 +88,35 @@ class AudioBuffer:
         chunk = bytes(self.data[:FRAME])
         del self.data[:FRAME]
         return chunk.ljust(FRAME, b"\0")
+
+    @property
+    def delay_ms(self):
+        return len(self.data) * 1000 // (RATE * 2)
+
+    def take_realtime(self):
+        """Bounded 1.25x catch-up; never drop whole speech frames.
+
+        Normal packets are passed through byte for byte. Only a significant
+        startup/network backlog triggers temporary input resampling. RTP stays
+        at the original 16 kHz/20 ms; output voice is not modified.
+        """
+        size = len(self.data)
+        if size >= CATCHUP_HIGH:
+            self.catching_up = True
+        elif size <= CATCHUP_LOW:
+            self.catching_up = False
+        if not self.catching_up or size < FAST_SAMPLES * 2:
+            return self.take()
+        # Average over source intervals (5 samples -> 4), keeping continuity
+        # and attenuating high frequencies compared with sample deletion.
+        samples = struct.unpack("<400h", self.data[:FAST_SAMPLES * 2])
+        del self.data[:FAST_SAMPLES * 2]
+        out = []
+        for i in range(0, FAST_SAMPLES, 5):
+            a, b, c, d, e = samples[i:i+5]
+            out.extend(((4*a+b)//5, (3*b+2*c)//5,
+                        (2*c+3*d)//5, (d+4*e)//5))
+        return struct.pack("<320h", *out)
 
 
 def audible(pcm, threshold=0.008):
@@ -220,12 +253,23 @@ class Session:
         self.task_error = None
         self.last_user = ""
         self.seen = set()
+        self.first_pcm = False
+        self.speech_end = None
+        self.turn_audio_pending = False
+        self.catchup_logged = False
+
+    def timing(self, stage, now=None):
+        now = time.monotonic() if now is None else now
+        print(f"Echo timing: {stage} {round((now - self.started)*1000)} ms", flush=True)
 
     def feed(self, data, pcm):
         if (data.get("rate"), data.get("width"), data.get("channels")) != (RATE, 2, 1):
             raise ValueError("Unexpected Echo PCM format")
         self.buffer.feed(pcm)
         self.last_pcm = time.monotonic()
+        if not self.first_pcm:
+            self.first_pcm = True
+            self.timing("first_mic", self.last_pcm)
 
     def task(self, coro):
         task = asyncio.create_task(coro)
@@ -244,6 +288,8 @@ class Session:
                 and not self.ready.is_set()):
             self.activity.touch(time.monotonic())
             self.ready.set()
+            self.timing("media_ready")
+            print(f"Echo timing: startup_buffer {self.buffer.delay_ms} ms", flush=True)
 
     def response(self, item, text):
         if not self.ended.is_set() and self.dc.readyState == "open":
@@ -263,6 +309,15 @@ class Session:
         now = time.monotonic()
         self.activity.event(msg, now)
         t = msg.get("type")
+        if t == "input_audio_buffer.speech_started":
+            self.speech_end = None
+            self.turn_audio_pending = False
+        if (t == "input_audio_buffer.speech_stopped" or
+                (t == "turn.done" and (msg.get("turn") or {}).get("role") == "user")):
+            if self.speech_end is None:
+                self.speech_end = now
+                self.turn_audio_pending = True
+                self.timing("provider_speech_end", now)
         if t == "error":
             self.ended.set()
         if t == "turn.done" and (msg.get("turn") or {}).get("role") == "user":
@@ -289,12 +344,14 @@ class Session:
         self.task(self.handle_delegate(item, text))
 
     async def handle_delegate(self, item, text):
+        started = time.monotonic()
         try:
             result = await asyncio.to_thread(delegate_once, self.server, self.sid, item, text)
             self.response(item, "Ergebnis des Hausassistenten (nicht ergänzen): " + result["text"])
         except Exception:
             self.response(item, "Keine bestätigte Ausführung. Bitte nicht automatisch wiederholen.")
         finally:
+            print(f"Echo timing: ha_delegate {round((time.monotonic()-started)*1000)} ms", flush=True)
             self.activity.busy = False
             self.activity.touch(time.monotonic())
 
@@ -310,7 +367,11 @@ class Session:
                     continue
                 sound = audible(pcm)
                 if sound:
-                    self.activity.touch(time.monotonic())
+                    now = time.monotonic()
+                    self.activity.touch(now)
+                    if self.turn_audio_pending:
+                        self.turn_audio_pending = False
+                        print(f"Echo timing: speech_end_to_remote_audio {round((now-self.speech_end)*1000)} ms", flush=True)
                 if not self.output_started:
                     preroll.append(pcm)
                     if not sound:
@@ -318,6 +379,7 @@ class Session:
                     await send(self.writer, "audio-start", {"rate": RATE, "width": 2, "channels": 1})
                     self.output_started = True
                     self.output_ready.set()
+                    self.timing("first_remote_audio")
                     for chunk in preroll:
                         await send(self.writer, "audio-chunk", {"rate": RATE, "width": 2, "channels": 1}, chunk)
                     preroll.clear()
@@ -344,7 +406,13 @@ class Session:
                     self.clock = max(self.clock + 0.02, time.monotonic() - 0.02)
                     await asyncio.sleep(max(0, self.clock - time.monotonic()))
                 # Never consume the first command before both media and the data channel are ready.
-                pcm = session.buffer.take() if session.ready.is_set() else bytes(FRAME)
+                pcm = session.buffer.take_realtime() if session.ready.is_set() else bytes(FRAME)
+                if session.buffer.catching_up and not session.catchup_logged:
+                    session.catchup_logged = True
+                    session.timing("catchup_start")
+                elif session.catchup_logged and not session.buffer.catching_up:
+                    session.catchup_logged = False
+                    session.timing("catchup_complete")
                 frame = AudioFrame(format="s16", layout="mono", samples=FRAME // 2)
                 frame.planes[0].update(pcm)
                 frame.sample_rate = RATE
@@ -374,9 +442,11 @@ class Session:
                 if track.kind == "audio":
                     self.task(self.playback(track))
             await self.pc.setLocalDescription(await self.pc.createOffer())
+            self.timing("local_offer_ready")
             start_task = asyncio.create_task(asyncio.to_thread(
                 claim, self.server, self.sid, self.pc.localDescription.sdp, self.cancelled))
             answer = await asyncio.shield(start_task)
+            self.timing("provider_answer")
             await self.pc.setRemoteDescription(RTCSessionDescription(sdp=answer, type="answer"))
             await asyncio.wait_for(self.ready.wait(), 20)
             last_ping = 0
@@ -448,6 +518,7 @@ async def connect_once(server, host, name):
             if data.get("start_stage") != "asr":
                 raise ValueError("Only local wake word sessions are accepted")
             session = Session(server, writer)
+            session.timing("wake")
             rx = asyncio.create_task(receive_audio(reader, session))
             run = asyncio.create_task(session.run())
             try:
@@ -467,14 +538,20 @@ async def connect_once(server, host, name):
 
 
 async def serve(server, host, name):
+    delay = 0.5
     while True:
+        started = time.monotonic()
         try:
             await connect_once(server, host, name)
-            await asyncio.sleep(0.5)
+            delay = 0.5
+            await asyncio.sleep(delay)
         except Exception as exc:
             # No household audio, transcripts, SDP, account details or host in logs.
             print("Echo Live Voice: link closed:", type(exc).__name__, flush=True)
-            await asyncio.sleep(5)
+            if time.monotonic() - started > 5:
+                delay = 0.5
+            await asyncio.sleep(delay)
+            delay = min(5, delay * 2)
 
 
 def start_bridge(server):
