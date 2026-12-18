@@ -68,6 +68,24 @@ class BufferTests(unittest.TestCase):
         self.assertEqual(b.take_realtime(), frame)
         self.assertFalse(b.catching_up)
 
+    def test_trim_long_quiet_preserves_speech_and_short_pause(self):
+        b = bridge.AudioBuffer()
+        quiet = bytes(bridge.FRAME)
+        speech = struct.pack("<h", 500) * 320
+        b.feed(quiet * 50 + speech * 10)
+        self.assertEqual(b.trim_quiet(), 38 * bridge.FRAME)
+        self.assertEqual(bytes(b.data), quiet * 12 + speech * 10)
+        self.assertEqual(b.trim_quiet(), 0)
+        self.assertEqual(b.trimmed_bytes, 38 * bridge.FRAME)
+        b = bridge.AudioBuffer()
+        b.feed(quiet * 10 + speech * 40)
+        self.assertEqual(b.trim_quiet(), 0)
+
+    def test_quiet_trimming_does_not_run_on_live_audio(self):
+        b = bridge.AudioBuffer()
+        b.feed(bytes(bridge.FRAME) * 4)
+        self.assertEqual(b.trim_quiet(), 0)
+
     def test_bounded_buffer(self):
         b = bridge.AudioBuffer()
         b.feed(bytes(bridge.MAX_BUFFER))
