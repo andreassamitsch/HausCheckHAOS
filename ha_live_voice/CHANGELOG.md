@@ -1,3 +1,10 @@
+## 0.1.10 (experimental Echo latency)
+- Prepare a single-use local WebRTC peer, ICE candidates, audio track and data channel before arming the Echo. Send the SDP to the provider only after wake; idle peer has no remote connection or transmitted audio. Dispose on disconnect and prepare a fresh peer after each conversation.
+- Catch up queued microphone audio at 1.25x only when backlog exceeds 300 ms, return to normal rate at 80 ms. Input pitch may briefly rise; Sonna output is unchanged.
+- Log numeric timings for wake, first PCM, offer, provider SDP, media readiness, buffered audio, provider speech-end, first remote audio, and HA delegation. No recordings or transcripts.
+- Reconnect quickly after a disconnected Echo, with bounded exponential backoff if failures repeat.
+- No change to tablet, wake word, account, agent or ten-second idle setting. No idle provider voice session.
+
 ## 0.1.8 (recovery)
 - Restore native HTMLAudioElement playback of the remote WebRTC track; remove the parent AudioContext output path, which could report success without audible sound on Android.
 - Android Companion App: enable Autoplay videos (controls WebView mediaPlaybackRequiresUserGesture) once to allow automatic speech output. The manual fallback is retained for browsers that reject playback.

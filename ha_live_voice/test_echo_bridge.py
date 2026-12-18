@@ -42,6 +42,32 @@ class BufferTests(unittest.TestCase):
         self.assertEqual(b.take(), raw[640:] + bytes(280))
         self.assertEqual(b.take(), bytes(640))
 
+    def test_catchup_drains_backlog_and_returns_to_original_rate(self):
+        b = bridge.AudioBuffer()
+        frame = struct.pack("<320h", *range(320))
+        b.feed(frame * 50)  # 1000 ms behind
+        for _ in range(220):
+            b.feed(frame)
+            self.assertEqual(len(b.take_realtime()), bridge.FRAME)
+        self.assertLessEqual(b.delay_ms, 80)
+        b.feed(frame)
+        self.assertEqual(b.take_realtime(), frame)
+        self.assertFalse(b.catching_up)
+
+    def test_catchup_preserves_constant_level_and_frame_size(self):
+        b = bridge.AudioBuffer()
+        b.feed(struct.pack("<h", -1234) * 6000)
+        before = len(b.data)
+        self.assertEqual(b.take_realtime(), struct.pack("<h", -1234) * 320)
+        self.assertEqual(before - len(b.data), 800)
+
+    def test_no_resampling_when_live(self):
+        b = bridge.AudioBuffer()
+        frame = struct.pack("<320h", *range(320))
+        b.feed(frame * 4)
+        self.assertEqual(b.take_realtime(), frame)
+        self.assertFalse(b.catching_up)
+
     def test_bounded_buffer(self):
         b = bridge.AudioBuffer()
         b.feed(bytes(bridge.MAX_BUFFER))
@@ -156,6 +182,31 @@ class MemoryWriter:
 
 
 class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prewarm_does_not_open_provider_or_capture(self):
+        server = SimpleNamespace(take_broker=Mock(), ACTIVE=None)
+        writer = MemoryWriter()
+        session = bridge.Session(server, writer)
+        try:
+            await session.prepare()
+            pc = session.pc
+            offer = pc.localDescription.sdp
+            self.assertIn("m=audio", offer)
+            self.assertIn("a=candidate:", offer)
+            self.assertIsNone(pc.remoteDescription)
+            self.assertFalse(session.ready.is_set())
+            self.assertEqual(len(session.buffer.data), 0)
+            self.assertEqual(writer.packets, [])
+            server.take_broker.assert_not_called()
+            session.started -= 1000
+            session.begin()
+            self.assertLess(time.monotonic() - session.started, 1)
+            await session.prepare()
+            self.assertIs(session.pc, pc)
+            self.assertEqual(pc.localDescription.sdp, offer)
+        finally:
+            if session.pc is not None:
+                await session.pc.close()
+
     async def test_bidirectional_media_and_delegation(self):
         # No OpenAI account or real HA action is used in this test.
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
@@ -217,7 +268,7 @@ class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
         server = SimpleNamespace(LOCK=threading.RLock(), ACTIVE=None, LOGIN=None, RPC=None,
                                  OPTIONS={"voice": "sonna", "idle_seconds": 10},
                                  signed_in=lambda: True)
-        server.take_broker = lambda: SimpleNamespace(start=start)
+        server.take_broker = Mock(return_value=SimpleNamespace(start=start))
         server.delegate = Mock(return_value={"text": "Testantwort", "conversation_id": "test-conversation"})
         def stop():
             server.ACTIVE = server.RPC = None
@@ -230,10 +281,16 @@ class MediaLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 session.feed({"rate": 16000, "width": 2, "channels": 1}, tone)
                 await asyncio.sleep(.02)
 
+        await session.prepare()
+        prepared = session.pc
+        server.take_broker.assert_not_called()
+        session.begin()
         run = asyncio.create_task(session.run())
         feeding = asyncio.create_task(feed())
         try:
             await asyncio.wait_for(session.ready.wait(), 15)
+            self.assertIs(session.pc, prepared)
+            server.take_broker.assert_called_once()
             await asyncio.wait_for(got_mic.wait(), 5)
             self.assertTrue(channels)
             event = {"type": "delegation.created", "item": {"id": "test-item",
