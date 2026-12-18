@@ -1,3 +1,9 @@
+## 0.1.11 (experimental Echo latency)
+- Prepare a fresh empty Codex thread before wake when Echo is enabled; never start a voice session or send audio before wake. Preserve lazy start on failure.
+- Trim only long near-silent buffered passages (peak <= 96 PCM, at least 320 ms, retain 240 ms); retain bounded 1.25x catch-up for speech. Log removed quiet duration.
+- Route narrowly scoped explicit room temperature and light commands through the native Assist agent first; use configured agent only on explicit no_intent_match; never replay ambiguous or failed actions. Preserve configured agent conversation context. Echo only.
+- Record separate thread, provider SDP and native/configured agent latency without text or audio logs.
+
 ## 0.1.10 (experimental Echo latency)
 - Prepare a single-use local WebRTC peer, ICE candidates, audio track and data channel before arming the Echo. Send the SDP to the provider only after wake; idle peer has no remote connection or transmitted audio. Dispose on disconnect and prepare a fresh peer after each conversation.
 - Catch up queued microphone audio at 1.25x only when backlog exceeds 300 ms, return to normal rate at 80 ms. Input pitch may briefly rise; Sonna output is unchanged.
