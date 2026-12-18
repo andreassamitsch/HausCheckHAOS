@@ -386,8 +386,12 @@ class Session:
                 else:
                     await send(self.writer, "audio-chunk", {"rate": RATE, "width": 2, "channels": 1}, pcm)
 
-    async def run(self):
-        from aiortc import RTCPeerConnection, RTCSessionDescription
+    async def prepare(self):
+        # Only gather local ICE candidates and create SDP. No provider session,
+        # remote peer, or microphone transmission exists before a local wake.
+        if self.pc is not None:
+            return
+        from aiortc import RTCPeerConnection
         from aiortc.mediastreams import AudioStreamTrack
         from aiortc import RTCConfiguration
         from av import AudioFrame
@@ -421,9 +425,6 @@ class Session:
                 self.pts += FRAME // 2
                 return frame
 
-        start_task = None
-        normal = False
-        stopped_audio = False
         try:
             self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             self.pc.addTrack(Microphone())
@@ -442,6 +443,26 @@ class Session:
                 if track.kind == "audio":
                     self.task(self.playback(track))
             await self.pc.setLocalDescription(await self.pc.createOffer())
+        except BaseException:
+            if self.pc is not None:
+                await self.pc.close()
+                self.pc = None
+            raise
+
+    def begin(self):
+        # The time spent waiting for a wake must not count as conversation time.
+        self.started = self.last_pcm = time.monotonic()
+        self.activity = Activity(self.started)
+        self.timing("wake")
+
+    async def run(self):
+        from aiortc import RTCSessionDescription
+
+        start_task = None
+        normal = False
+        stopped_audio = False
+        try:
+            await self.prepare()
             self.timing("local_offer_ready")
             start_task = asyncio.create_task(asyncio.to_thread(
                 claim, self.server, self.sid, self.pc.localDescription.sdp, self.cancelled))
@@ -503,12 +524,19 @@ async def receive_audio(reader, session):
 
 async def connect_once(server, host, name):
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 16700, limit=MAX_HEADER), 5)
+    session = None
     try:
         await send(writer, "describe")
         kind, info, _ = await asyncio.wait_for(read_event(reader), 5)
         sat = info.get("satellite") or {}
         if kind != "info" or sat.get("name") != name:
             raise ValueError("Unexpected Echo identity")
+        # Prepare before arming the satellite. The offer is single-use;
+        # a new one is created after every session or link failure.
+        session = Session(server, writer)
+        prep_start = time.monotonic()
+        await asyncio.wait_for(session.prepare(), 5)
+        print(f"Echo timing: prewarm_local_offer {round((time.monotonic()-prep_start)*1000)} ms", flush=True)
         await send(writer, "run-satellite")
         print("Echo Live Voice: satellite connected (awaiting local wake)", flush=True)
         while True:
@@ -517,8 +545,7 @@ async def connect_once(server, host, name):
                 continue
             if data.get("start_stage") != "asr":
                 raise ValueError("Only local wake word sessions are accepted")
-            session = Session(server, writer)
-            session.timing("wake")
+            session.begin()
             rx = asyncio.create_task(receive_audio(reader, session))
             run = asyncio.create_task(session.run())
             try:
@@ -532,6 +559,9 @@ async def connect_once(server, host, name):
                 await asyncio.gather(rx, run, return_exceptions=True)
             return
     finally:
+        # Also release an unused prepared peer if the Echo disconnects before wake.
+        if session is not None and session.pc is not None:
+            await session.pc.close()
         writer.close()
         with contextlib.suppress(Exception):
             await writer.wait_closed()
