@@ -22,6 +22,9 @@ MAX_BUFFER = RATE * 2 * 12         # fail closed instead of truncating speech
 CATCHUP_HIGH = RATE * 2 * 300 // 1000
 CATCHUP_LOW = RATE * 2 * 80 // 1000
 FAST_SAMPLES = 400                # 25 ms -> 20 ms while catching up
+QUIET_PEAK = 96                   # conservative near-silence only (~-51 dBFS)
+QUIET_MIN_FRAMES = 16             # ignore short pauses (<320 ms)
+QUIET_KEEP_FRAMES = 12            # preserve at least 240 ms per quiet run
 MAX_HEADER = 8192
 MAX_PAYLOAD = 65536
 MAX_SESSION = 15 * 60
@@ -76,6 +79,7 @@ class AudioBuffer:
     def __init__(self):
         self.data = bytearray()
         self.catching_up = False
+        self.trimmed_bytes = 0
 
     def feed(self, pcm):
         if not pcm or len(pcm) % 2:
@@ -93,6 +97,26 @@ class AudioBuffer:
     def delay_ms(self):
         return len(self.data) * 1000 // (RATE * 2)
 
+    def trim_quiet(self):
+        # Only trim long contiguous near-silence while behind. Preserve speech,
+        # short pauses and a quiet tail; never use a loudness-only speech VAD.
+        if len(self.data) < CATCHUP_HIGH:
+            return 0
+        count = 0
+        for offset in range(0, min(len(self.data) // FRAME, 100) * FRAME, FRAME):
+            frame = self.data[offset:offset + FRAME]
+            if any(abs(x) > QUIET_PEAK for (x,) in struct.iter_unpack("<h", frame)):
+                break
+            count += 1
+        if count < QUIET_MIN_FRAMES:
+            return 0
+        remove = min((count - QUIET_KEEP_FRAMES) * FRAME,
+                     ((len(self.data) - CATCHUP_LOW) // FRAME) * FRAME)
+        if remove > 0:
+            del self.data[:remove]
+            self.trimmed_bytes += remove
+        return remove
+
     def take_realtime(self):
         """Bounded 1.25x catch-up; never drop whole speech frames.
 
@@ -100,6 +124,7 @@ class AudioBuffer:
         startup/network backlog triggers temporary input resampling. RTP stays
         at the original 16 kHz/20 ms; output voice is not modified.
         """
+        self.trim_quiet()
         size = len(self.data)
         if size >= CATCHUP_HIGH:
             self.catching_up = True
@@ -229,7 +254,8 @@ def delegate_once(server, sid, item, text):
         # A failed/ambiguous HA action is never automatically repeated.
         active["requests"][item] = {
             "text": "Keine bestätigte Ausführung. Bitte nicht automatisch wiederholen."}
-        result = server.delegate(text, active["conversation"])
+        delegate = getattr(server, "delegate_echo", server.delegate)
+        result = delegate(text, active["conversation"])
         active["conversation"] = result.get("conversation_id") or active["conversation"]
         active["requests"][item] = result
         return result
@@ -257,6 +283,7 @@ class Session:
         self.speech_end = None
         self.turn_audio_pending = False
         self.catchup_logged = False
+        self.trimmed_logged = 0
 
     def timing(self, stage, now=None):
         now = time.monotonic() if now is None else now
@@ -411,6 +438,9 @@ class Session:
                     await asyncio.sleep(max(0, self.clock - time.monotonic()))
                 # Never consume the first command before both media and the data channel are ready.
                 pcm = session.buffer.take_realtime() if session.ready.is_set() else bytes(FRAME)
+                if session.buffer.trimmed_bytes != session.trimmed_logged:
+                    session.trimmed_logged = session.buffer.trimmed_bytes
+                    print(f"Echo timing: quiet_removed_total {session.trimmed_logged * 1000 // (RATE * 2)} ms", flush=True)
                 if session.buffer.catching_up and not session.catchup_logged:
                     session.catchup_logged = True
                     session.timing("catchup_start")
