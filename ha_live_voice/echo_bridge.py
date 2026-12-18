@@ -85,6 +85,22 @@ class AudioBuffer:
         del self.data[:FRAME]
         return chunk.ljust(FRAME, b"\0")
 
+    def take_live(self):
+        # Remove startup backlog gradually rather than permanently delaying every turn.
+        # Keep the first 120ms of jitter margin; modest compression is input-only.
+        if len(self.data) < RATE * 2 * 0.18:
+            return self.take()
+        count = FRAME * 5 // 4
+        raw = bytes(self.data[:count])
+        del self.data[:count]
+        # Linear interpolation at 1.25x; no words dropped, output voice untouched.
+        samples = struct.unpack('<400h', raw)
+        out = []
+        for i in range(320):
+            j, frac = divmod(i * 5, 4)
+            out.append((samples[j] * (4 - frac) + samples[min(j + 1, 399)] * frac) // 4)
+        return struct.pack('<320h', *out)
+
 
 def audible(pcm, threshold=0.008):
     if not pcm:
@@ -220,12 +236,23 @@ class Session:
         self.task_error = None
         self.last_user = ""
         self.seen = set()
+        self.first_mic = False
+        self.speech_end = None
+        self.first_reply = False
+
+    def timing(self, label, since=None):
+        # Log durations only, never audio, transcripts or account data.
+        elapsed = (time.monotonic() - (self.started if since is None else since)) * 1000
+        print(f'Echo Live Voice: latency {label}={elapsed:.0f}ms', flush=True)
 
     def feed(self, data, pcm):
         if (data.get("rate"), data.get("width"), data.get("channels")) != (RATE, 2, 1):
             raise ValueError("Unexpected Echo PCM format")
         self.buffer.feed(pcm)
         self.last_pcm = time.monotonic()
+        if not self.first_mic:
+            self.first_mic = True
+            self.timing('first_mic')
 
     def task(self, coro):
         task = asyncio.create_task(coro)
@@ -244,6 +271,8 @@ class Session:
                 and not self.ready.is_set()):
             self.activity.touch(time.monotonic())
             self.ready.set()
+            self.timing('media_ready')
+            print(f'Echo Live Voice: startup_buffer={len(self.buffer.data) / (RATE * 2) * 1000:.0f}ms', flush=True)
 
     def response(self, item, text):
         if not self.ended.is_set() and self.dc.readyState == "open":
@@ -263,6 +292,10 @@ class Session:
         now = time.monotonic()
         self.activity.event(msg, now)
         t = msg.get("type")
+        if t == 'input_audio_buffer.speech_stopped' or (t == 'turn.done' and (msg.get('turn') or {}).get('role') == 'user'):
+            if self.speech_end is None or t == 'input_audio_buffer.speech_stopped':
+                self.speech_end = now
+                self.first_reply = False
         if t == "error":
             self.ended.set()
         if t == "turn.done" and (msg.get("turn") or {}).get("role") == "user":
@@ -289,12 +322,14 @@ class Session:
         self.task(self.handle_delegate(item, text))
 
     async def handle_delegate(self, item, text):
+        started = time.monotonic()
         try:
             result = await asyncio.to_thread(delegate_once, self.server, self.sid, item, text)
             self.response(item, "Ergebnis des Hausassistenten (nicht ergänzen): " + result["text"])
         except Exception:
             self.response(item, "Keine bestätigte Ausführung. Bitte nicht automatisch wiederholen.")
         finally:
+            self.timing('ha_delegate', started)
             self.activity.busy = False
             self.activity.touch(time.monotonic())
 
@@ -311,6 +346,9 @@ class Session:
                 sound = audible(pcm)
                 if sound:
                     self.activity.touch(time.monotonic())
+                    if not self.first_reply:
+                        self.first_reply = True
+                        self.timing('reply_audio', self.speech_end)
                 if not self.output_started:
                     preroll.append(pcm)
                     if not sound:
@@ -344,7 +382,7 @@ class Session:
                     self.clock = max(self.clock + 0.02, time.monotonic() - 0.02)
                     await asyncio.sleep(max(0, self.clock - time.monotonic()))
                 # Never consume the first command before both media and the data channel are ready.
-                pcm = session.buffer.take() if session.ready.is_set() else bytes(FRAME)
+                pcm = session.buffer.take_live() if session.ready.is_set() else bytes(FRAME)
                 frame = AudioFrame(format="s16", layout="mono", samples=FRAME // 2)
                 frame.planes[0].update(pcm)
                 frame.sample_rate = RATE
@@ -374,9 +412,11 @@ class Session:
                 if track.kind == "audio":
                     self.task(self.playback(track))
             await self.pc.setLocalDescription(await self.pc.createOffer())
+            self.timing('local_offer')
             start_task = asyncio.create_task(asyncio.to_thread(
                 claim, self.server, self.sid, self.pc.localDescription.sdp, self.cancelled))
             answer = await asyncio.shield(start_task)
+            self.timing('provider_answer')
             await self.pc.setRemoteDescription(RTCSessionDescription(sdp=answer, type="answer"))
             await asyncio.wait_for(self.ready.wait(), 20)
             last_ping = 0
@@ -471,6 +511,10 @@ async def serve(server, host, name):
         try:
             await connect_once(server, host, name)
             await asyncio.sleep(0.5)
+        except EOFError:
+            # Re-arm quickly after a disconnected satellite, without a tight retry loop.
+            print('Echo Live Voice: link closed: EOFError', flush=True)
+            await asyncio.sleep(0.75)
         except Exception as exc:
             # No household audio, transcripts, SDP, account details or host in logs.
             print("Echo Live Voice: link closed:", type(exc).__name__, flush=True)
