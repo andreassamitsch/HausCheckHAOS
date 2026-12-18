@@ -42,6 +42,32 @@ class BufferTests(unittest.TestCase):
         self.assertEqual(b.take(), raw[640:] + bytes(280))
         self.assertEqual(b.take(), bytes(640))
 
+    def test_catchup_drains_backlog_and_returns_to_original_rate(self):
+        b = bridge.AudioBuffer()
+        frame = struct.pack("<320h", *range(320))
+        b.feed(frame * 50)  # 1000 ms behind
+        for _ in range(220):
+            b.feed(frame)
+            self.assertEqual(len(b.take_realtime()), bridge.FRAME)
+        self.assertLessEqual(b.delay_ms, 80)
+        b.feed(frame)
+        self.assertEqual(b.take_realtime(), frame)
+        self.assertFalse(b.catching_up)
+
+    def test_catchup_preserves_constant_level_and_frame_size(self):
+        b = bridge.AudioBuffer()
+        b.feed(struct.pack("<h", -1234) * 6000)
+        before = len(b.data)
+        self.assertEqual(b.take_realtime(), struct.pack("<h", -1234) * 320)
+        self.assertEqual(before - len(b.data), 800)
+
+    def test_no_resampling_when_live(self):
+        b = bridge.AudioBuffer()
+        frame = struct.pack("<320h", *range(320))
+        b.feed(frame * 4)
+        self.assertEqual(b.take_realtime(), frame)
+        self.assertFalse(b.catching_up)
+
     def test_bounded_buffer(self):
         b = bridge.AudioBuffer()
         b.feed(bytes(bridge.MAX_BUFFER))
