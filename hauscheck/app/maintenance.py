@@ -13,8 +13,10 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from io import BytesIO
+from PIL import Image, ImageChops, ImageStat
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 import httpx
 
@@ -184,19 +186,142 @@ def _match_report(target: dict[str, Any], source: dict[str, Any],
             "shared_image_hashes": shared_image_hashes}
 
 
+def _verified_photo_candidates(house_id: str, items: list[dict[str, Any]]) -> list[tuple[str, str, Image.Image]]:
+    """Read only downloaded, visible, local gallery assets. No hash writes.
+
+    This is a conservative *candidate* detector, not an original-photo classifier.
+    A caller still must explicitly confirm that two selected pairs depict the same
+    actual sale object, not shared floor plans, stock photography or renders.
+    """
+    from app.immoscout_support import _dhash
+    from app.media_visibility import visible_images
+    images = [i for i in items if i.get("kind") == "image"
+              and i.get("download_status") == "downloaded" and i.get("local_path")]
+    if not images:
+        return []
+    out = []
+    for i in visible_images(house_id, images)[:100]:
+        path = Path(str(i["local_path"]))
+        label = unquote(str(i.get("original_url") or "") + " " + path.name).casefold()
+        if re.search(r"chatgpt|musterbild|symbolbild|visualisier|rendering|grundriss|floor.?plan|expose", label):
+            continue
+        try:
+            path.resolve().relative_to((PROJECTS_DIR / house_id).resolve())
+            if not path.is_file() or path.stat().st_size > 30_000_000:
+                continue
+            raw = path.read_bytes()
+            with Image.open(BytesIO(raw)) as im:
+                if min(im.size) < 400 or im.width * im.height > 30_000_000:
+                    continue
+                thumb = im.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
+            fingerprint = _dhash(raw)
+            if fingerprint:
+                out.append((str(i["id"]), fingerprint, thumb))
+        except (OSError, ValueError, TypeError, KeyError, Image.DecompressionBombError):
+            continue
+    return out
+
+
+def _photo_distance(left: tuple, right: tuple) -> tuple[int, float]:
+    from app.immoscout_support import _hash_distance
+    d = _hash_distance(left[1], right[1])
+    if d > 8:
+        return d, 255.0
+    mean = sum(ImageStat.Stat(ImageChops.difference(left[2], right[2])).mean) / 3
+    return d, mean
+
+
+def _similar_photo_pairs(target_id: str, source_id: str,
+                         target_items: list[dict], source_items: list[dict]) -> list[dict[str, Any]]:
+    """One-to-one, distinct motifs, with a second pixel-distance corroboration."""
+    left = _verified_photo_candidates(target_id, target_items)
+    right = _verified_photo_candidates(source_id, source_items)
+    matches = []
+    for a in left:
+        for b in right:
+            d, mean = _photo_distance(a, b)
+            if d <= 4 and mean <= 14:
+                matches.append((d, mean, a, b))
+    distinct = []
+    for d, mean, a, b in sorted(matches, key=lambda x: (x[0], x[1], x[2][0], x[3][0])):
+        if any(a[0] == old_a[0] or b[0] == old_b[0]
+               or _photo_distance(a, old_a)[0] <= 8 or _photo_distance(b, old_b)[0] <= 8
+               for _, _, old_a, old_b in distinct):
+            continue
+        distinct.append((d, mean, a, b))
+    return [{"target_media_id": a[0], "source_media_id": b[0],
+             "hash_distance": d, "pixel_distance": round(mean, 2)}
+            for d, mean, a, b in distinct]
+
+
+def _explicit_photo_evidence(match: dict, pairs: Any) -> bool:
+    if not isinstance(pairs, list) or not 2 <= len(pairs) <= 100:
+        return False
+    try:
+        selected = {(str(p["target_media_id"]), str(p["source_media_id"])) for p in pairs}
+    except (TypeError, KeyError):
+        return False
+    allowed = {(p["target_media_id"], p["source_media_id"])
+               for p in match["similar_photo_pairs"]}
+    return len(selected) == len(pairs) and selected <= allowed
+
+
+def _address_key(house: dict) -> str:
+    return " ".join(str(house.get("exact_address") or "").casefold().split())
+
+
+def _whole_property_area_supported(target: dict, source: dict) -> bool:
+    """Narrowly corroborate 135 main + 43 guest = 178 total from listing text.
+
+    Never accept a generic assertion, a different purchase scope, or arbitrary
+    approximate areas. Missing/ambiguous wording stays a manual inspection case.
+    """
+    try:
+        smaller, larger = sorted((float(target["living_area_m2"]), float(source["living_area_m2"])))
+    except (TypeError, KeyError, ValueError):
+        return False
+    if smaller <= 0 or larger <= smaller:
+        return False
+    for house in (target, source):
+        for listing in list_sources(str(house["id"])):
+            description = str(listing.get("description") or "")
+            # Bound context to two explicit scope markers; do not treat unrelated
+            # ground, basement or ancillary area as residential area.
+            main = re.search(r"haupthaus.{0,350}?(?:wohnnutzfläche|wohnfläche)\s*(?:von\s*)?(?:ca\.\s*|rund\s*)?(\d+(?:[,.]\d+)?)\s*m[²2]", description, re.I | re.S)
+            if not main:
+                continue
+            guest = re.search(r"gästehaus.{0,250}?(?:gesamtwohnnutzfläche|wohnnutzfläche|wohnfläche)\s*(?:von\s*)?(?:ca\.\s*|rund\s*)?(\d+(?:[,.]\d+)?)\s*m[²2]", description[main.end():], re.I | re.S)
+            if not guest:
+                continue
+            main_area, guest_area = (float(m.group(1).replace(",", ".")) for m in (main, guest))
+            if abs(main_area - smaller) <= 0.05 and guest_area > 0 and abs(main_area + guest_area - larger) <= 0.05:
+                return True
+    return False
+
+
 def merge_preview(target_id: str, source_id: str) -> dict[str, Any]:
     target = _must_exist(target_id)
     source = _must_exist(source_id)
     if target_id == source_id:
         raise HTTPException(422, "Identische Hausakten")
-    target_hashes = {str(i.get("content_hash")) for i in list_media(target_id)
+    target_items, source_items = list_media(target_id), list_media(source_id)
+    target_hashes = {str(i.get("content_hash")) for i in target_items
                      if i.get("content_hash") and i.get("kind") == "image"
                      and i.get("download_status") == "downloaded"}
-    source_hashes = {str(i.get("content_hash")) for i in list_media(source_id)
+    source_hashes = {str(i.get("content_hash")) for i in source_items
                      if i.get("content_hash") and i.get("kind") == "image"
                      and i.get("download_status") == "downloaded"}
     shared = len(target_hashes.intersection(source_hashes))
     report = _match_report(target, source, shared)
+    target_address, source_address = _address_key(target), _address_key(source)
+    report["exact_address_equal"] = bool(target_address and source_address and target_address == source_address)
+    report["exact_address_conflict"] = bool(target_address and source_address and target_address != source_address)
+    report["similar_photo_pairs"] = _similar_photo_pairs(target_id, source_id, target_items, source_items)
+    report["whole_property_area_supported"] = bool(
+        report["exact_address_equal"] and report["title_equal"] and report["same_fields"]["price_eur"]
+        and report["same_fields"]["plot_area_m2"] and not report["same_fields"]["living_area_m2"]
+        and len(report["similar_photo_pairs"]) >= 2 and _whole_property_area_supported(target, source)
+    )
     return {"target": {"id": target_id, "title": target.get("title"),
                        "price_eur": target.get("price_eur"),
                        "living_area_m2": target.get("living_area_m2"),
@@ -210,7 +335,9 @@ def merge_preview(target_id: str, source_id: str) -> dict[str, Any]:
 
 
 def merge_checked(target_id: str, source_id: str,
-                  confirmed_evidence: str | None = None) -> dict[str, Any]:
+                  confirmed_evidence: str | None = None,
+                  original_photo_pairs: Any = None,
+                  verified_sale_scope: str | None = None) -> dict[str, Any]:
     from app.house_merge import merge_houses
     facts = merge_preview(target_id, source_id)
     match = facts["match"]
@@ -227,9 +354,26 @@ def merge_checked(target_id: str, source_id: str,
         and same_fields["living_area_m2"]
         and match["shared_image_hashes"] >= 1
     )
-    if not (auto_verified or manual_verified):
+    # The additional path cannot rely on a boolean assertion alone: it needs
+    # two distinct visible original-photo pairs, the same recorded exact address,
+    # equal land area, and either equal living area or a documented same-sale
+    # scope explanation corroborated by the *same* title, price and land area.
+    # This covers the common main-house vs total-including-guest-house discrepancy.
+    scope_agrees = same_fields["living_area_m2"] or (
+        match["whole_property_area_supported"]
+        and isinstance(verified_sale_scope, str) and 30 <= len(verified_sale_scope.strip()) <= 500
+    )
+    photo_verified = (
+        confirmed_evidence == "same_address_and_photo_verified"
+        and match["exact_address_equal"] and same_fields["plot_area_m2"]
+        and scope_agrees and _explicit_photo_evidence(match, original_photo_pairs)
+    )
+    if match["exact_address_conflict"] or not (auto_verified or manual_verified or photo_verified):
         raise HTTPException(409, {"reason": "Objektidentität unzureichend belegt",
                                   "audit": facts})
+    if photo_verified:
+        match["verified_original_photo_pairs"] = original_photo_pairs
+        match["verified_sale_scope"] = verified_sale_scope
     folder = backup_before_merge(target_id, source_id)
     result = merge_houses(target_id, source_id)
     return {"merged": True, **result, "backup_folder": str(folder),
@@ -385,7 +529,9 @@ def register_maintenance(app: FastAPI) -> None:
     async def merge(request: Request, target_id: str, source_id: str,
                     data: dict[str, Any] | None = None):
         check_api_auth(request)
-        return merge_checked(target_id, source_id, (data or {}).get("confirmed_evidence"))
+        return merge_checked(target_id, source_id, (data or {}).get("confirmed_evidence"),
+                             (data or {}).get("original_photo_pairs"),
+                             (data or {}).get("verified_sale_scope"))
 
     @app.post(PREFIX + "/archive/{house_id}")
     async def archive(request: Request, house_id: str, data: dict[str, Any]):
