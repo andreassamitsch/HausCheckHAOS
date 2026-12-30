@@ -78,6 +78,54 @@ class RegionalTest(unittest.TestCase):
         result=subprocess.run([node,"-e",script],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_local_brokers_verified_shapes(self):
+        from app import local_broker_portals as b
+        koeppl="https://www.koeppl.immo/detailseite/117-einfamilienhaus/"
+        overview='<article class="c-property-card"><span class="c-property-card__location-text">Eibiswald</span><h2>Familienhaus</h2>Objektart: Haus Vermarktungsart: Kauf <a href="'+koeppl+'">Details</a></article>'
+        self.assertEqual(len(portals.links(overview,b.URLS[b.KOEPPL],{"8552"})[0]),1)
+        self.assertEqual(portals.links(overview,b.URLS[b.KOEPPL],{"8551"})[0],[])
+        detail='<section class="c-property-details"><h1>Familienhaus</h1><dl><dt>Objektart</dt><dd>Haus</dd><dt>Vermarktungsart</dt><dd>Kauf</dd><dt>Ort</dt><dd>Eibiswald</dd><dt>Kaufpreis</dt><dd>299.000 €</dd><dt>Wohnfläche</dt><dd>162 m²</dd><dt>Grundstücksgröße</dt><dd>1.223 m²</dd><dt>HWB</dt><dd>285,7 kWh/(m²a)</dd></dl></section>'
+        p=portals.parse(koeppl,detail)
+        self.assertEqual((p.price_eur,p.living_area_m2,p.plot_area_m2,p.energy_hwb,p.location_text),(299000,162,1223,285.7,"8552 Eibiswald"))
+        sch="https://www.schilcherland-real.com/kauf/haeuser/hk578/"
+        raw='<div class="entry-content"><div class="header-content"><h1>HK 578</h1>Wies</div><div class="et_pb_text_inner">Objekt HK 578</div><div class="et_pb_text_inner">Haus und Ausgedingehaus</div><div class="et_pb_text_inner">Beschreibung. Kaufpreis: € 359.000,–</div><div class="et_pb_text_inner">Wohnfläche Haus: ca. 154m² Wohnfläche Ausgedingehaus: ca. 80m²</div><div class="et_pb_text_inner">Grundstücksfläche ca. 4.200m²</div><div class="et_pb_text_inner">Kaufpreis: € 359.000,–</div><div class="et_pb_text_inner">BILDERGALERIE</div></div>'
+        q=portals.parse(sch,raw)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(359000,154,4200,"8551 Wies"))
+        self.assertTrue(q.warnings)
+
+    def test_sreal_resch_schmuck_real_detail_shapes(self):
+        from app import local_broker_portals as b
+        sreal="https://www.sreal.at/de/immobilie/961-36077/idyllisches-anwesen"
+        raw='<main><h3 class="font-weight-bold">Idyllisches Anwesen</h3><ul><li>Haus</li><li>961/36077</li><li>8552 Eibiswald</li></ul><ul class="realty-detail-main-data"><li>Wohnfläche 120 m<sup>2</sup></li><li>Grundfläche 4.455 m<sup>2</sup></li><li>Kaufpreis 290.000,00 €</li></ul><div class="realty-detail-features">Heizwärmebedarf 195 kWh/m2 a</div><div class="realty-detail-description">Haus und Garten</div></main>'
+        p=portals.parse(sreal,raw)
+        self.assertEqual((p.price_eur,p.living_area_m2,p.plot_area_m2,p.location_text,p.energy_hwb),(290000,120,4455,"8552 Eibiswald",195))
+        resch="https://immoresch.at/objekte/modernes-einfamilienhaus-bungalow-in-wies-haus-1/"
+        detail='<article><h1>Einfamilienhaus in Wies</h1>Objektnummer 65 Wohnfläche ca. 143 m² Grundstücksfläche 735 m² Belagsfertig kaufen € 420.000,- Schlüsselfertig kaufen € 450.000,-</article>'
+        q=portals.parse(resch,detail)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(None,143,735,"8551 wies"))
+        self.assertTrue(q.warnings)
+        self.assertEqual(portals.canonical(resch),resch.rstrip("/"))
+        sch="https://www.schmuck-immobilien.at/immobilien-1/Ein-oder-zweifamilienhaus-grosser-garten"
+        detail='<main><h1>Familienhaus</h1>Ruhige Wohnlage in Haselbach bei Eibiswald. Einrichtungsvorschläge wurden KI generiert.<img class="figure-img img-fluid" src="https://example.com/ChatGPT.png"><div><h4>Details</h4>Objekttyp Einfamilienhaus Wohnfläche ca. 160m2 Grundfläche ca. 1300m2 HWB 138,1 D</div>Kaufpreis auf Anfrage</main>'
+        q=portals.parse(sch,detail)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text,q.energy_hwb),(None,160,1300,"8552 eibiswald",138.1))
+        self.assertFalse(q.image_urls)
+        self.assertTrue(q.warnings)
+        overview='<a class="real-estate-item-link" href="'+sch+'">Kauf Einfamilienhaus VERKAUFT</a>'
+        self.assertEqual(portals.links(overview,b.URLS[b.SCHMUCK],{"8552"})[0],[])
+
+    def test_willhaben_dynamic_offer_count_not_semantic(self):
+        import json
+        from app.analysis_request_guard import _semantic_listing
+        def content(description,price=299000,source="willhaben.at"):
+            return _semantic_listing(json.dumps({"house":{"price_eur":price},"sources":[{"source_name":source,"description":description}]}).encode())
+        a="Wählen Sie aus 114.566 Angeboten"
+        b="Wählen Sie aus 114.572 Angeboten"
+        self.assertEqual(content(a),content(b))
+        self.assertNotEqual(content(a),content(b+" Jetzt saniert"))
+        self.assertNotEqual(content(a),content(b,250000))
+        self.assertNotEqual(content(a,source="koeppl.immo"),content(b,source="koeppl.immo"))
+
     def test_profile_entrypoint(self):
         c=TestClient(app)
         r=c.get("/settings/search/new")
