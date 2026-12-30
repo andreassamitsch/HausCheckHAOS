@@ -1130,6 +1130,7 @@ def _register_profile_routes(app: FastAPI) -> None:
         max_results: int,
         auto_import_min_score: int,
         auto_import_limit_per_run: int,
+        enabled: int = 1,
     ) -> dict[str, Any]:
         profile_data = _create_profile_data(
             name=name,
@@ -1151,13 +1152,13 @@ def _register_profile_routes(app: FastAPI) -> None:
         search_automation.update_profile_automation(
             str(profile["id"]),
             {
-                "enabled": 1,
+                "enabled": 1 if enabled else 0,
                 "area_ids": str(area_ids or "").strip(),
                 "automation_mode": mode,
                 "run_interval_minutes": max(15, min(int(run_interval_minutes or 60), 1440)),
                 "auto_import_enabled": 1 if mode == "automatic" else 0,
                 "max_results": max(10, min(int(max_results or 80), 160)),
-                "auto_import_min_score": max(0, min(int(auto_import_min_score or 68), 100)),
+                "auto_import_min_score": max(0, min(int(auto_import_min_score if auto_import_min_score is not None else 68), 100)),
                 "auto_import_limit_per_run": max(1, min(int(auto_import_limit_per_run or 2), 10)),
                 "last_run_status": "bereit",
             },
@@ -1184,12 +1185,13 @@ def _register_profile_routes(app: FastAPI) -> None:
         max_results: int = Form(80),
         auto_import_min_score: int = Form(68),
         auto_import_limit_per_run: int = Form(2),
+        enabled: int = Form(1),
     ) -> RedirectResponse:
         await create_common(
             name, source_name, search_url, area_ids, regions, max_price_eur, soft_max_price_eur,
             min_living_area_m2, min_plot_area_m2, exclude_roads, hwb_warn, hwb_reject,
             oil_policy, automation_mode, run_interval_minutes, max_results,
-            auto_import_min_score, auto_import_limit_per_run,
+            auto_import_min_score, auto_import_limit_per_run, enabled,
         )
         return RedirectResponse("../search", status_code=303)
 
@@ -1213,12 +1215,13 @@ def _register_profile_routes(app: FastAPI) -> None:
         max_results: int = Form(80),
         auto_import_min_score: int = Form(68),
         auto_import_limit_per_run: int = Form(2),
+        enabled: int = Form(1),
     ) -> RedirectResponse:
         profile = await create_common(
             name, source_name, search_url, area_ids, regions, max_price_eur, soft_max_price_eur,
             min_living_area_m2, min_plot_area_m2, exclude_roads, hwb_warn, hwb_reject,
             oil_policy, automation_mode, run_interval_minutes, max_results,
-            auto_import_min_score, auto_import_limit_per_run,
+            auto_import_min_score, auto_import_limit_per_run, enabled,
         )
         return RedirectResponse(f"profiles/{profile['id']}", status_code=303)
 

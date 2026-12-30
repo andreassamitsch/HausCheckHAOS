@@ -37,6 +37,20 @@ class RegionalTest(unittest.TestCase):
         self.assertIsNone(p.energy_hwb)
         self.assertEqual(main.evaluate_candidate({"min_living_area_m2":120},p)[0],"review")
 
+    def test_profile_form_save(self):
+        c=TestClient(app)
+        data={"name":"Test","source_name":portals.KM,"area_ids":"8551,8552","hwb_warn":"200000","hwb_reject":"350000","max_price_eur":"420000","min_living_area_m2":"120","enabled":"0","auto_import_min_score":"0"}
+        res=c.post("/settings/search/profiles",data=data,follow_redirects=False)
+        self.assertEqual(res.status_code,303)
+        item=next(p for p in storage.list_search_profiles() if p["name"]=="Test")
+        self.assertEqual((item["source_name"],item["enabled"],item["hwb_warn"],item["hwb_reject"],item["auto_import_min_score"]),(portals.KM,0,200000,350000,0))
+        url=f'/settings/search/{item["id"]}/edit'
+        r=c.get(url)
+        self.assertIn('200000.0',r.text)
+        self.assertEqual(c.post(url,data=data,follow_redirects=False).status_code,303)
+        after=storage.get_search_profile(item["id"])
+        self.assertEqual((after["hwb_warn"],after["area_ids"],after["enabled"]),(200000,"8551,8552",0))
+
     def test_profile_entrypoint(self):
         c=TestClient(app)
         r=c.get("/settings/search/new")

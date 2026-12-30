@@ -225,7 +225,9 @@ def register_regional_portals():
                 status,reasons=main.evaluate_candidate(profile,p)
                 existing=support.find_existing_house_for_source(url,p)
                 if existing:status="imported"
-                elif p.warnings:status="review"; reasons+=p.warnings
+                elif p.warnings:
+                    if status=="new":status="review"
+                    reasons+=p.warnings
                 candidate=upsert_search_candidate(profile_id,url,p.title,status=status,imported_house_id=str(existing["id"]) if existing else None,facts=main.facts_from_parsed(p),filter_reasons=reasons)
                 # Same-source and high-confidence cross-portal matching also happens at import.
                 if not existing and status in {"new","review"}:
@@ -234,7 +236,9 @@ def register_regional_portals():
                         cand=next((c for c in list_search_candidates(profile_id) if c.get("source_url")==url),None)
                         if cand:await dedupe._merge_into_existing_house(profile_id,cand,p,raw,existing,method,score,details)
             except Exception as exc:
-                upsert_search_candidate(profile_id,url,"Regionalportal · Detailprüfung offen",status="review",filter_reasons=[str(exc)[:180]])
+                existing=support.find_existing_house_for_source(url)
+                if not existing:
+                    upsert_search_candidate(profile_id,url,"Regionalportal · Detailprüfung offen",status="review",filter_reasons=[str(exc)[:180]])
         update_search_profile_run(profile_id,len(found))
         return len(found)
     email._RUN_SEARCH=run
