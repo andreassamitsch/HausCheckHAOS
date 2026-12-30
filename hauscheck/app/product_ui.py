@@ -588,7 +588,7 @@ def register_product_ui(app: FastAPI) -> None:
                     <div class="listing-facts"><span class="pill">{money(candidate.get('price_eur'))}</span><span class="pill">{num(candidate.get('living_area_m2'), ' m² Wfl.')}</span><span class="pill">{num(candidate.get('plot_area_m2'), ' m² Grund')}</span><span class="pill">HWB {num(candidate.get('energy_hwb'))}</span></div>
                     <div class="listing-reasons">{'<br>'.join(esc(item) for item in reasons[:4])}</div>
                     <p class="muted">Erstmals: {esc(candidate.get('first_seen_at'))} · zuletzt: {esc(candidate.get('last_seen_at'))} · Änderungen: {esc(candidate.get('change_count') or 0)}</p>
-                    <div class="listing-actions">{action}<a class="button secondary" href="{esc(source_url)}" target="_blank">Bei Willhaben öffnen</a></div>
+                    <div class="listing-actions">{action}<a class="button secondary" href="{esc(source_url)}" target="_blank">Inserat öffnen</a></div>
                   </div>
                 </article>
                 """

@@ -97,7 +97,7 @@ def register_search_profile_patch(app: FastAPI) -> None:
                         <div class="listing-reasons">{reason_html}</div>
                         <div class="listing-actions">
                           {action}
-                          <a class="button secondary" href="{esc(source_url)}" target="_blank">Bei Willhaben öffnen</a>
+                          <a class="button secondary" href="{esc(source_url)}" target="_blank">Inserat öffnen</a>
                         </div>
                       </div>
                     </article>

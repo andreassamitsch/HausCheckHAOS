@@ -696,7 +696,7 @@ def profile_detail(profile_id: str) -> HTMLResponse:
                 <div class="listing-reasons">{reason_html}</div>
                 <div class="listing-actions">
                   {action}
-                  <a class="button secondary" href="{esc(cand.get('source_url'))}" target="_blank">Bei Willhaben öffnen</a>
+                  <a class="button secondary" href="{esc(cand.get('source_url'))}" target="_blank">Inserat öffnen</a>
                 </div>
               </div>
             </article>
