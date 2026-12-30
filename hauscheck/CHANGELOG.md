@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.24
+
+- PLZ-Kartenmarkierungen übernehmen vorhandene Postleitzahlen zuverlässig. Einzelne Orte können aktiviert oder entfernt werden, ohne alle bisherigen PLZ zu verlieren.
+- Suchprofil-Formular erklärt alle fünf Portale; Inserat-Buttons benennen nicht fälschlich Willhaben.
+
 ## 0.17.23
 
 - Suchprofile mit PLZ-Karte, mobiler Ortsauswahl, Reglern und exakten Zahlenfeldern; bestehende Profile und Werte bleiben erhalten.

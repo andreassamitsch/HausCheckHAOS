@@ -767,7 +767,7 @@ def register_modern_ui(app: FastAPI) -> None:
 
     @app.get("/settings/search/new", response_class=HTMLResponse)
     def modern_new_profile() -> HTMLResponse:
-        body = f'<div class="page-heading"><div><h1>Neues Suchprofil</h1><p>Willhaben-Suche konfigurieren.</p></div><a class="button ghost" href="../search">{icon("back")} Zurück</a></div><div class="card">{_profile_form(None,"profiles")}</div>'
+        body = f'<div class="page-heading"><div><h1>Neues Suchprofil</h1><p>Portal auswählen, Suchgebiet auf der Karte markieren und Grenzwerte einstellen.</p></div><a class="button ghost" href="../search">{icon("back")} Zurück</a></div><div class="card">{_profile_form(None,"profiles")}</div>'
         return modern_layout("Neues Suchprofil", body, home_href="../../../")
 
     @app.get("/settings/search/{profile_id}/edit", response_class=HTMLResponse)
