@@ -55,7 +55,7 @@ SCRIPT = r"""
  const codes=form.querySelector('[name=area_ids]'),region=form.querySelector('[name=regions]');
  const areas=__AREAS__; const names=new Map(areas.map(a=>[a[0],a[1]]));
  const grid=form.querySelector('[data-area-buttons]'),count=form.querySelector('[data-area-count]');
- const selected=()=>new Set((codes.value.match(/d{4}/g)||[]));
+ const selected=()=>new Set((codes.value.match(/\b\d{4}\b/g)||[]));
  const buttons=new Map(),markers=new Map();
  function draw(){
   const set=selected(); count.textContent=set.size+' aktiv';
@@ -126,6 +126,7 @@ def register_search_profile_v2(app):
             content=re.sub(r'(<input\b[^>]*name="regions"[^>]*value=")[^"]*(")',r'\1Wies, Eibiswald, Pölfing-Brunn\2',content,count=1)
         content=content.replace('<label>PLZ / Suchgebiete</label>',MAP+'<label>PLZ / Suchgebiete</label>',1)
         content=content.replace('<label>Regionen / Orte</label>', '<label>Regionen / Orte (Beschreibung)</label>')
+        content=content.replace("Willhaben und ImmobilienScout werden per PLZ gesucht. Bei Peisser prüft HausCheck automatisch Seiten 1 bis 10 und filtert PLZ, Preis und Fläche lokal.", "Willhaben und ImmobilienScout suchen je PLZ. Peisser, Keinmakler und Raiffeisen werden über öffentliche Suchseiten abgefragt und lokal nach PLZ, Preis und Fläche geprüft.")
         content=content.replace('<div class="grid" style="margin-top:12px">','<div class="hc-form-section"><h2>Preis, Fläche und Energie</h2><p class="muted">Grenzwerte per Regler oder exakt im Zahlenfeld.</p></div><div class="grid" style="margin-top:12px">',1)
         content=content.replace('<label>Ausschluss-/Prüfbegriffe</label>','<div class="hc-form-section"><h2>Ausschluss und Automatik</h2></div><label>Ausschluss-/Prüfbegriffe</label>',1)
 

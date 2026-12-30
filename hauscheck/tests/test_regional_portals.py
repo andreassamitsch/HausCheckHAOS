@@ -1,4 +1,7 @@
 import os
+import re
+import subprocess
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -50,6 +53,30 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual(c.post(url,data=data,follow_redirects=False).status_code,303)
         after=storage.get_search_profile(item["id"])
         self.assertEqual((after["hwb_warn"],after["area_ids"],after["enabled"]),(200000,"8551,8552",0))
+
+    def test_map_selection_preserves_existing_postcodes(self):
+        c=TestClient(app)
+        r=c.get("/settings/search/new")
+        self.assertIn(r"/\b\d{4}\b/g",r.text)
+        # Execute the actual rendered selector and toggle function, rather than a copy.
+        selector=re.search(r"const selected=.*?;",r.text).group(0)
+        start=r.text.index("function toggle(code){")
+        end=r.text.index("for(const [code,name] of areas)",start)
+        toggle=r.text[start:end]
+        node=shutil.which("node")
+        if not node:
+            self.skipTest("JavaScript runtime not installed")
+        script=(
+            'let codes={value:"8551,8552,8544,8553,8455,8541,8542,8543,8453",dispatchEvent:()=>{}};'
+            'let draw=()=>{};'
+            +selector+toggle+
+            'if(selected().size!==9)throw Error("Initial selection");'
+            'toggle("8551");if(selected().size!==8||selected().has("8551")||!selected().has("8542"))throw Error("Remove one");'
+            'toggle("8454");if(selected().size!==9||!selected().has("8454")||!selected().has("8542"))throw Error("Add one");'
+            'toggle("9999");toggle("8454");if(selected().size!==9||!selected().has("9999"))throw Error("Unknown PLZ lost");'
+        )
+        result=subprocess.run([node,"-e",script],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
 
     def test_profile_entrypoint(self):
         c=TestClient(app)
