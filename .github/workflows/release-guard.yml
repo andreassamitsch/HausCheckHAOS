@@ -92,6 +92,7 @@ jobs:
         run: |
           python hauscheck/tests/test_media_visibility.py
           python hauscheck/tests/test_cover_selection.py
+          python hauscheck/tests/test_maintenance.py
 
       - name: Run update and mail inbox regression tests
         env:
