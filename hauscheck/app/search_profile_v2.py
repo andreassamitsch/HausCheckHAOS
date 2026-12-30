@@ -70,7 +70,7 @@ SCRIPT = r"""
  }
  for(const [code,name] of areas){const b=document.createElement('button');b.type='button';b.addEventListener('click',()=>toggle(code));grid.append(b);buttons.set(code,b);}
  codes.addEventListener('input',draw);
- form.addEventListener('submit',e=>{if(!selected().size&&['keinmakler.com','raiffeisen-immobilien.at'].includes(form.querySelector('[name=source_name]').value)){codes.setCustomValidity('Mindestens eine PLZ wählen.');codes.reportValidity();e.preventDefault();e.stopImmediatePropagation();}});
+ form.addEventListener('submit',e=>{if(!selected().size&&['keinmakler.com','raiffeisen-immobilien.at','koeppl.immo','schilcherland-real.com'].includes(form.querySelector('[name=source_name]').value)){codes.setCustomValidity('Mindestens eine PLZ wählen.');codes.reportValidity();e.preventDefault();e.stopImmediatePropagation();}});
  codes.addEventListener('input',()=>codes.setCustomValidity(''));
  if(window.L){
   const map=L.map(form.querySelector('[data-search-map]'),{scrollWheelZoom:false}).setView([46.731,15.28],11);
@@ -98,7 +98,7 @@ SCRIPT = r"""
  const enabled=form.querySelector('[name=enabled]');
  if(enabled){const wrap=document.createElement('label');wrap.className='hc-switch';const cb=document.createElement('input');cb.type='checkbox';cb.checked=enabled.value==='1';cb.setAttribute('role','switch');const title=document.createElement('span');title.textContent=cb.checked?'Suche aktiv':'Suche pausiert';cb.addEventListener('change',()=>{enabled.value=cb.checked?'1':'0';title.textContent=cb.checked?'Suche aktiv':'Suche pausiert';enabled.dispatchEvent(new Event('change',{bubbles:true}));});wrap.append(cb,title);enabled.before(wrap);enabled.hidden=true;}
  const source=form.querySelector('[name=source_name]'),preview=form.querySelector('[data-url-preview]');
- function regionalPreview(){if(['keinmakler.com','raiffeisen-immobilien.at'].includes(source.value)){preview.textContent=form.querySelector('[name=search_url]').value.trim()?'Eigene Such-URL · PLZ werden lokal geprüft.':'Automatisch · regionale Kaufangebote · PLZ werden lokal geprüft.';}}
+ function regionalPreview(){if(['keinmakler.com','raiffeisen-immobilien.at','koeppl.immo','schilcherland-real.com'].includes(source.value)){preview.textContent=form.querySelector('[name=search_url]').value.trim()?'Eigene Such-URL · PLZ werden lokal geprüft.':'Automatisch · regionale Kaufangebote · PLZ werden lokal geprüft.';}}
  form.addEventListener('input',regionalPreview);form.addEventListener('change',regionalPreview);regionalPreview();
 })();
 </script>
@@ -126,7 +126,7 @@ def register_search_profile_v2(app):
             content=re.sub(r'(<input\b[^>]*name="regions"[^>]*value=")[^"]*(")',r'\1Wies, Eibiswald, Pölfing-Brunn\2',content,count=1)
         content=content.replace('<label>PLZ / Suchgebiete</label>',MAP+'<label>PLZ / Suchgebiete</label>',1)
         content=content.replace('<label>Regionen / Orte</label>', '<label>Regionen / Orte (Beschreibung)</label>')
-        content=content.replace("Willhaben und ImmobilienScout werden per PLZ gesucht. Bei Peisser prüft HausCheck automatisch Seiten 1 bis 10 und filtert PLZ, Preis und Fläche lokal.", "Willhaben und ImmobilienScout suchen je PLZ. Peisser, Keinmakler und Raiffeisen werden über öffentliche Suchseiten abgefragt und lokal nach PLZ, Preis und Fläche geprüft.")
+        content=content.replace("Willhaben und ImmobilienScout werden per PLZ gesucht. Bei Peisser prüft HausCheck automatisch Seiten 1 bis 10 und filtert PLZ, Preis und Fläche lokal.", "Willhaben und ImmobilienScout suchen je PLZ. Peisser, Keinmakler, Raiffeisen, Köppl und Schilcherland Real werden über öffentliche Suchseiten abgefragt und lokal nach PLZ, Preis und Fläche geprüft.")
         content=content.replace('<div class="grid" style="margin-top:12px">','<div class="hc-form-section"><h2>Preis, Fläche und Energie</h2><p class="muted">Grenzwerte per Regler oder exakt im Zahlenfeld.</p></div><div class="grid" style="margin-top:12px">',1)
         content=content.replace('<label>Ausschluss-/Prüfbegriffe</label>','<div class="hc-form-section"><h2>Ausschluss und Automatik</h2></div><label>Ausschluss-/Prüfbegriffe</label>',1)
 

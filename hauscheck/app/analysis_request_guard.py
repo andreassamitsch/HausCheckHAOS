@@ -70,6 +70,13 @@ def _compact_text(value: object) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+def normalized_source_description(source_name: object, description: object) -> str:
+    text=_compact_text(description)
+    if str(source_name or "").casefold()=="willhaben.at":
+        text=re.sub(r"Wählen Sie aus [0-9][0-9. ]* Angeboten\b","Wählen Sie aus Angeboten",text,flags=re.I)
+    return text
+
+
 def _canonical_url(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -128,7 +135,7 @@ def _semantic_listing(raw: bytes) -> dict[str, Any]:
                 "source_name": _compact_text(source.get("source_name")),
                 "source_url": _canonical_url(source.get("source_url")),
                 "external_id": _compact_text(source.get("external_id")),
-                "description": _compact_text(source.get("description")),
+                "description": normalized_source_description(source.get("source_name"),source.get("description")),
                 "parser_status": _compact_text(source.get("parser_status")),
             }
         )

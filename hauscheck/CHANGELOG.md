@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.25
+
+- Köppl Immobilien und Schilcherland Real als regionale Direktquellen; klare Kaufangebote, geprüfte Ortszuordnung und PLZ-Filter. Mehrere Wohneinheiten oder unvollständige Angaben bleiben in der Prüfung.
+- Dynamische Willhaben-Angebotsanzahl im generischen Beschreibungstext löst keine neue KI-Analyse aus; echte Preis- und Textänderungen bleiben relevant.
+
 ## 0.17.24
 
 - PLZ-Kartenmarkierungen übernehmen vorhandene Postleitzahlen zuverlässig. Einzelne Orte können aktiviert oder entfernt werden, ohne alle bisherigen PLZ zu verlieren.

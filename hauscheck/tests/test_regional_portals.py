@@ -78,6 +78,33 @@ class RegionalTest(unittest.TestCase):
         result=subprocess.run([node,"-e",script],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_local_brokers_verified_shapes(self):
+        from app import local_broker_portals as b
+        koeppl="https://www.koeppl.immo/detailseite/117-einfamilienhaus/"
+        overview='<article class="c-property-card"><span class="c-property-card__location-text">Eibiswald</span><h2>Familienhaus</h2>Objektart: Haus Vermarktungsart: Kauf <a href="'+koeppl+'">Details</a></article>'
+        self.assertEqual(len(portals.links(overview,b.URLS[b.KOEPPL],{"8552"})[0]),1)
+        self.assertEqual(portals.links(overview,b.URLS[b.KOEPPL],{"8551"})[0],[])
+        detail='<section class="c-property-details"><h1>Familienhaus</h1><dl><dt>Objektart</dt><dd>Haus</dd><dt>Vermarktungsart</dt><dd>Kauf</dd><dt>Ort</dt><dd>Eibiswald</dd><dt>Kaufpreis</dt><dd>299.000 €</dd><dt>Wohnfläche</dt><dd>162 m²</dd><dt>Grundstücksgröße</dt><dd>1.223 m²</dd><dt>HWB</dt><dd>285,7 kWh/(m²a)</dd></dl></section>'
+        p=portals.parse(koeppl,detail)
+        self.assertEqual((p.price_eur,p.living_area_m2,p.plot_area_m2,p.energy_hwb,p.location_text),(299000,162,1223,285.7,"8552 Eibiswald"))
+        sch="https://www.schilcherland-real.com/kauf/haeuser/hk578/"
+        raw='<div class="entry-content"><div class="header-content"><h1>HK 578</h1>Wies</div><div class="et_pb_text_inner">Objekt HK 578</div><div class="et_pb_text_inner">Haus und Ausgedingehaus</div><div class="et_pb_text_inner">Beschreibung. Kaufpreis: € 359.000,–</div><div class="et_pb_text_inner">Wohnfläche Haus: ca. 154m² Wohnfläche Ausgedingehaus: ca. 80m²</div><div class="et_pb_text_inner">Grundstücksfläche ca. 4.200m²</div><div class="et_pb_text_inner">Kaufpreis: € 359.000,–</div><div class="et_pb_text_inner">BILDERGALERIE</div></div>'
+        q=portals.parse(sch,raw)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(359000,154,4200,"8551 Wies"))
+        self.assertTrue(q.warnings)
+
+    def test_willhaben_dynamic_offer_count_not_semantic(self):
+        import json
+        from app.analysis_request_guard import _semantic_listing
+        def content(description,price=299000,source="willhaben.at"):
+            return _semantic_listing(json.dumps({"house":{"price_eur":price},"sources":[{"source_name":source,"description":description}]}).encode())
+        a="Wählen Sie aus 114.566 Angeboten"
+        b="Wählen Sie aus 114.572 Angeboten"
+        self.assertEqual(content(a),content(b))
+        self.assertNotEqual(content(a),content(b+" Jetzt saniert"))
+        self.assertNotEqual(content(a),content(b,250000))
+        self.assertNotEqual(content(a,source="koeppl.immo"),content(b,source="koeppl.immo"))
+
     def test_profile_entrypoint(self):
         c=TestClient(app)
         r=c.get("/settings/search/new")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.analysis_request_guard import normalized_source_description
 
 import json
 import re
@@ -48,7 +49,7 @@ def source_signature_semantic(source: dict[str, Any] | None) -> tuple[Any, ...] 
         _compact(source.get("source_name")),
         _stable_url(source.get("source_url")),
         _compact(source.get("external_id")),
-        _compact(source.get("description")),
+        normalized_source_description(source.get("source_name"),source.get("description")),
         _compact(source.get("parser_status")),
     )
 

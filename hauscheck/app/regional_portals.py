@@ -7,11 +7,13 @@ from bs4 import BeautifulSoup
 from fastapi import HTTPException
 
 from app.parser import ParsedListing, add_evidence
+from app import local_broker_portals as brokers
 
 KM = "keinmakler.com"
 RAI = "raiffeisen-immobilien.at"
-NAMES = {KM: "Keinmakler · Privat", RAI: "Raiffeisen Immobilien"}
+NAMES = {KM: "Keinmakler · Privat", RAI: "Raiffeisen Immobilien", **brokers.NAMES}
 DEFAULT_URLS = {
+    **brokers.URLS,
     KM: "https://www.keinmakler.com/Haus%20(Kauf)",
     RAI: "https://www.raiffeisen-immobilien.at/de/immobilien?company=raiffeisen-immobilien-steiermark&category%5B0%5D=house&sales_type=buy",
 }
@@ -28,6 +30,9 @@ def identity(url):
     if not source:
         return None
     p = urlsplit(url)
+    if source in brokers.NAMES:
+        obj=brokers.objid(source,unquote(p.path))
+        return (source,"",obj) if obj else None
     m = (KM_PATH if source == KM else RAI_PATH).fullmatch(unquote(p.path))
     return (source, m[1], m[2]) if m else None
 
@@ -39,6 +44,11 @@ def links(html, url, areas):
     soup = BeautifulSoup(html, "html.parser")
     result = {}
     all_details = set()
+    if provider(url) in brokers.NAMES:
+        entries=list(brokers.cards(provider(url),soup,url))
+        # Non-house cards still prove the list was loaded, avoiding false errors.
+        count=len({identity(urljoin(url,a["href"])) for a in soup.select("a[href]") if identity(urljoin(url,a["href"]))})
+        return list(dict.fromkeys(canonical(t) for t,code in entries if code in areas)),count
     for a in soup.select("a[href]"):
         target = urljoin(url, a["href"])
         key = identity(target)
@@ -70,6 +80,7 @@ def parse(url, html):
     if not ident:
         raise ValueError("Keine bestätigte Objekt-URL")
     source, postcode, object_id = ident
+    if source in brokers.NAMES:return brokers.parse(source,canonical(url),html,object_id,number,label_number)
     s = BeautifulSoup(html, "html.parser")
     h = s.select_one("h1")
     if not h:
@@ -208,7 +219,12 @@ def register_regional_portals():
             for url in candidates:
                 found.setdefault(identity(url)[2],url)
             if len(found)>=max_results:break
-            if source==KM:
+            if source==brokers.KOEPPL:
+                nxt=next((urljoin(page,a["href"]) for a in soup.select("a[href]") if provider(urljoin(page,a["href"]))==source and dict(parse_qsl(urlsplit(urljoin(page,a["href"])).query)).get("page_of_id_24")==str(i+1)),None)
+                if not nxt:break
+                page=nxt
+            elif source==brokers.SCHILCHER:break
+            elif source==KM:
                 nxt=soup.select_one("#pagination .page-next:not(.disabled)[data-offset]")
                 if not nxt:break
                 query=dict(parse_qsl(urlsplit(base).query))
@@ -222,6 +238,8 @@ def register_regional_portals():
             try:
                 raw=await main.fetch_html(url)
                 p=parse(url,raw)
+                if source in brokers.NAMES and not any(str(p.location_text or "").startswith(code+" ") for code in areas):
+                    continue
                 status,reasons=main.evaluate_candidate(profile,p)
                 existing=support.find_existing_house_for_source(url,p)
                 if existing:status="imported"

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.analysis_request_guard import normalized_source_description
 
 import json
 from typing import Any, Awaitable, Callable
@@ -74,7 +75,7 @@ def _source_signature(source: dict[str, Any] | None) -> tuple[Any, ...] | None:
         str(source.get("source_name") or ""),
         support.canonical_listing_url(str(source.get("source_url") or "")),
         str(source.get("external_id") or ""),
-        str(source.get("description") or ""),
+        normalized_source_description(source.get("source_name"),source.get("description")),
         str(source.get("parser_status") or ""),
         warnings,
     )
