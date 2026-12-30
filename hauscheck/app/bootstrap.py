@@ -207,3 +207,8 @@ register_media_visibility(app)
 # Archived when every listing source is explicitly offline on two separate checks.
 from app.listing_availability import register_listing_availability
 register_listing_availability(app)
+
+from app.regional_portals import register_regional_portals
+register_regional_portals()
+from app.search_profile_v2 import register_search_profile_v2
+register_search_profile_v2(app)

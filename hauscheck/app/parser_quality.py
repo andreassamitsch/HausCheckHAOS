@@ -62,7 +62,7 @@ def parse_local_decimal(value: object) -> float | None:
 
 def _value_after_label(text: str, label_pattern: str) -> tuple[str, float] | None:
     match = re.search(
-        rf"(?:{label_pattern})[^0-9]{{0,60}}([0-9]+(?:[\.,][0-9]+)?)",
+        rf"(?:{label_pattern})(?:\s*\([^)]{{1,35}}\))?\s*[:=–-]?\s*([0-9]+(?:[\.,][0-9]+)?)",
         text,
         re.IGNORECASE,
     )
@@ -143,6 +143,11 @@ def _correct_willhaben_energy(
 ) -> parser.ParsedListing:
     soup = BeautifulSoup(raw_html, "html.parser")
     text = soup.get_text(" ", strip=True)
+
+    result.energy_hwb = None
+    result.energy_fgee = None
+    _replace_energy_evidence(result, "energy_hwb", None, "", "", "derived")
+    _replace_energy_evidence(result, "energy_fgee", None, "", "", "derived")
 
     structured_hwb = _structured_energy_value(soup, r"HWB(?:\s*[-–]?\s*Wert)?")
     if structured_hwb:
