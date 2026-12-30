@@ -873,7 +873,7 @@ async def import_listing_to_pipeline_multi(url: str, preview_image_url: str | No
 
     if not str(url or "").startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="Ungültige URL")
-    if provider_for_url(url) not in {WILLHABEN_SOURCE, IMMOSCOUT_SOURCE, "keinmakler.com", "raiffeisen-immobilien.at", "koeppl.immo", "schilcherland-real.com"}:
+    if provider_for_url(url) not in {WILLHABEN_SOURCE, IMMOSCOUT_SOURCE, "keinmakler.com", "raiffeisen-immobilien.at", "koeppl.immo", "schilcherland-real.com", "sreal.at", "immoresch.at", "schmuck-immobilien.at"}:
         raise HTTPException(status_code=400, detail="Dieses Immobilienportal wird nicht unterstützt")
 
     import app.main as main_module

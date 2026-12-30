@@ -93,6 +93,27 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(359000,154,4200,"8551 Wies"))
         self.assertTrue(q.warnings)
 
+    def test_sreal_resch_schmuck_real_detail_shapes(self):
+        from app import local_broker_portals as b
+        sreal="https://www.sreal.at/de/immobilie/961-36077/idyllisches-anwesen"
+        raw='<main><h3 class="font-weight-bold">Idyllisches Anwesen</h3><ul><li>Haus</li><li>961/36077</li><li>8552 Eibiswald</li></ul><ul class="realty-detail-main-data"><li>Wohnfläche 120 m<sup>2</sup></li><li>Grundfläche 4.455 m<sup>2</sup></li><li>Kaufpreis 290.000,00 €</li></ul><div class="realty-detail-features">Heizwärmebedarf 195 kWh/m2 a</div><div class="realty-detail-description">Haus und Garten</div></main>'
+        p=portals.parse(sreal,raw)
+        self.assertEqual((p.price_eur,p.living_area_m2,p.plot_area_m2,p.location_text,p.energy_hwb),(290000,120,4455,"8552 Eibiswald",195))
+        resch="https://immoresch.at/objekte/modernes-einfamilienhaus-bungalow-in-wies-haus-1/"
+        detail='<article><h1>Einfamilienhaus in Wies</h1>Objektnummer 65 Wohnfläche ca. 143 m² Grundstücksfläche 735 m² Belagsfertig kaufen € 420.000,- Schlüsselfertig kaufen € 450.000,-</article>'
+        q=portals.parse(resch,detail)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(None,143,735,"8551 wies"))
+        self.assertTrue(q.warnings)
+        self.assertEqual(portals.canonical(resch),resch.rstrip("/"))
+        sch="https://www.schmuck-immobilien.at/immobilien-1/Ein-oder-zweifamilienhaus-grosser-garten"
+        detail='<main><h1>Familienhaus</h1>Ruhige Wohnlage in Haselbach bei Eibiswald. Einrichtungsvorschläge wurden KI generiert.<img class="figure-img img-fluid" src="https://example.com/ChatGPT.png"><div><h4>Details</h4>Objekttyp Einfamilienhaus Wohnfläche ca. 160m2 Grundfläche ca. 1300m2 HWB 138,1 D</div>Kaufpreis auf Anfrage</main>'
+        q=portals.parse(sch,detail)
+        self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text,q.energy_hwb),(None,160,1300,"8552 eibiswald",138.1))
+        self.assertFalse(q.image_urls)
+        self.assertTrue(q.warnings)
+        overview='<a class="real-estate-item-link" href="'+sch+'">Kauf Einfamilienhaus VERKAUFT</a>'
+        self.assertEqual(portals.links(overview,b.URLS[b.SCHMUCK],{"8552"})[0],[])
+
     def test_willhaben_dynamic_offer_count_not_semantic(self):
         import json
         from app.analysis_request_guard import _semantic_listing

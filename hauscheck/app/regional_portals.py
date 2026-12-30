@@ -38,7 +38,8 @@ def identity(url):
 
 def canonical(url):
     p = urlsplit(url)
-    return f"https://www.{provider(url)}{p.path.rstrip('/')}" if identity(url) else url
+    host=urlsplit(brokers.URLS[provider(url)]).netloc if provider(url) in brokers.NAMES else "www."+str(provider(url))
+    return f"https://{host}{p.path.rstrip('/')}" if identity(url) else url
 
 def links(html, url, areas):
     soup = BeautifulSoup(html, "html.parser")
@@ -48,7 +49,7 @@ def links(html, url, areas):
         entries=list(brokers.cards(provider(url),soup,url))
         # Non-house cards still prove the list was loaded, avoiding false errors.
         count=len({identity(urljoin(url,a["href"])) for a in soup.select("a[href]") if identity(urljoin(url,a["href"]))})
-        return list(dict.fromkeys(canonical(t) for t,code in entries if code in areas)),count
+        return list(dict.fromkeys(canonical(t) for t,code in entries if code in areas or (code is None and provider(url) in {brokers.SREAL,brokers.RESCH,brokers.SCHMUCK}))),count
     for a in soup.select("a[href]"):
         target = urljoin(url, a["href"])
         key = identity(target)
@@ -209,8 +210,11 @@ def register_regional_portals():
             html=await main.fetch_html(page)
             candidates, all_count=links(html,page,areas)
             if not all_count:
-                if i==1 and not re.search(r"Keine Immobilien|Keine Ergebnisse|Keine Treffer|0 Immobilien",BeautifulSoup(html,"html.parser").get_text(" ",strip=True),re.I):
+                if i==1 and not re.search(r"Keine Immobilien|Keine Ergebnisse|Keine Treffer|0 Immobilien|Aktuell sind zu dieser Kategorie keine passenden Immobilien",BeautifulSoup(html,"html.parser").get_text(" ",strip=True),re.I):
                     raise RuntimeError(f"{NAMES[source]}: Suchseite ohne erkannte Angebote")
+                if source==brokers.SREAL and base==brokers.URLS[brokers.SREAL] and urlsplit(page).path==urlsplit(base).path:
+                    page=brokers.SREAL_LB
+                    continue
                 break
             soup=BeautifulSoup(html,"html.parser")
             sig=tuple(sorted(a["href"] for a in soup.select("a[href]") if identity(urljoin(page,a["href"]))))
@@ -223,7 +227,13 @@ def register_regional_portals():
                 nxt=next((urljoin(page,a["href"]) for a in soup.select("a[href]") if provider(urljoin(page,a["href"]))==source and dict(parse_qsl(urlsplit(urljoin(page,a["href"])).query)).get("page_of_id_24")==str(i+1)),None)
                 if not nxt:break
                 page=nxt
-            elif source==brokers.SCHILCHER:break
+            elif source==brokers.SREAL:
+                current_no=int(dict(parse_qsl(urlsplit(page).query)).get("p") or 1)
+                nxt=next((urljoin(page,a["href"]) for a in soup.select("a[href]") if provider(urljoin(page,a["href"]))==source and urlsplit(urljoin(page,a["href"])).path==urlsplit(page).path and dict(parse_qsl(urlsplit(urljoin(page,a["href"])).query)).get("p")==str(current_no+1)),None)
+                if nxt:page=nxt
+                elif base==brokers.URLS[brokers.SREAL] and urlsplit(page).path==urlsplit(base).path:page=brokers.SREAL_LB
+                else:break
+            elif source in {brokers.SCHILCHER,brokers.RESCH,brokers.SCHMUCK}:break
             elif source==KM:
                 nxt=soup.select_one("#pagination .page-next:not(.disabled)[data-offset]")
                 if not nxt:break
@@ -234,12 +244,15 @@ def register_regional_portals():
                 nxt=next((urljoin(page,a["href"]) for a in soup.select("a[href]") if provider(urljoin(page,a["href"]))==source and dict(parse_qsl(urlsplit(urljoin(page,a["href"])).query)).get("page")==str(i+1) and not identity(urljoin(page,a["href"]))),None)
                 if not nxt:break
                 page=nxt
+        matched=0
+        detail_errors=0
         for url in list(found.values())[:max_results]:
             try:
                 raw=await main.fetch_html(url)
                 p=parse(url,raw)
                 if source in brokers.NAMES and not any(str(p.location_text or "").startswith(code+" ") for code in areas):
                     continue
+                matched+=1
                 status,reasons=main.evaluate_candidate(profile,p)
                 existing=support.find_existing_house_for_source(url,p)
                 if existing:status="imported"
@@ -254,11 +267,14 @@ def register_regional_portals():
                         cand=next((c for c in list_search_candidates(profile_id) if c.get("source_url")==url),None)
                         if cand:await dedupe._merge_into_existing_house(profile_id,cand,p,raw,existing,method,score,details)
             except Exception as exc:
+                detail_errors+=1
                 existing=support.find_existing_house_for_source(url)
-                if not existing:
+                if not existing and source not in {brokers.SREAL,brokers.RESCH,brokers.SCHMUCK}:
                     upsert_search_candidate(profile_id,url,"Regionalportal · Detailprüfung offen",status="review",filter_reasons=[str(exc)[:180]])
-        update_search_profile_run(profile_id,len(found))
-        return len(found)
+        if source in brokers.NAMES and found and detail_errors>=min(len(found),max_results):
+            raise RuntimeError(f"{NAMES[source]}: keine erreichbaren/verwertbaren Objektdetails")
+        update_search_profile_run(profile_id,matched if source in brokers.NAMES else len(found))
+        return matched if source in brokers.NAMES else len(found)
     email._RUN_SEARCH=run
     main.run_search_profile=email.run_search_with_new_listing_email
     automation.run_search_profile=email.run_search_with_new_listing_email
