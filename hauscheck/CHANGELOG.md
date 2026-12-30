@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.27
+
+- Wartungs-Dublettenprüfung zeigt zusätzlich visuell ähnliche, unterschiedliche Galerie-Fotomotive bei neu kodierten Bilddateien. Bestätigte Standortkonflikte blockieren eine Zusammenführung.
+- Neue eng begrenzte Zusammenführung nach bestätigter identischer Objektadresse, zwei tatsächlich geprüften Originalfotopaaren und konsistentem Kaufumfang; abweichende Haupt-/Gesamtwohnfläche muss im Inserat explizit als Haupt- plus Gästehaus nachvollziehbar sein. Sicherung vor Zusammenführung unverändert.
+
 ## 0.17.26
 
 - Schilcherland-Bilder aus Original-Lightbox-/Galerielinks statt zu kleiner Thumbnails. Nur ausdrücklich belegte Immobilien-Galerie erhält begrenzten Thumbnail-Fallback.

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import unittest
+import tempfile
+from pathlib import Path
+from PIL import Image, ImageDraw
+from fastapi import HTTPException
 from unittest.mock import patch
 
 from app import maintenance
@@ -94,6 +98,68 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(result["merged"])
         backup.assert_called_once_with("11111111", "22222222")
         merged.assert_called_once_with("11111111", "22222222")
+
+
+    def test_reencoded_distinct_photos_with_verified_address_and_same_sale_scope(self):
+        target = {"id": "11111111", "title": "Haus mit Gästehaus", "price_eur": 229000,
+                  "living_area_m2": 178, "plot_area_m2": 1029, "exact_address": "Test 64, 8553 Test"}
+        source = {**target, "id": "22222222", "living_area_m2": 135}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            media = {"11111111": [], "22222222": []}
+            for i in range(2):
+                # Deliberately different visual motifs, encoded and resized independently.
+                im = Image.new("RGB", (1000, 800), (210, 230, 250))
+                draw = ImageDraw.Draw(im)
+                for n in range(8):
+                    for j in range(7):
+                        v = (n * 67 + j * 31 + i * (n + j * j) * 55) % 255
+                        draw.rectangle((n*125, j*114, n*125+90, j*114+85), fill=(v, 255-v, (v*3)%255))
+                for house_id, variant in (("11111111", i), ("22222222", i + 2)):
+                    file = path / house_id / f"photo-{variant}.jpg"
+                    file.parent.mkdir(exist_ok=True)
+                    (im if variant < 2 else im.resize((800, 640))).save(file, quality=92 if variant < 2 else 75)
+                    media[house_id].append({"id": str(variant), "kind": "image", "download_status": "downloaded",
+                       "content_hash": str(variant), "local_path": str(file), "original_url": f"https://example.test/{file.name}"})
+            # Repeated re-encoding of motif zero must not count as a third photo.
+            for house_id in media:
+                duplicate = dict(media[house_id][0]); duplicate["id"] += "-duplicate"; media[house_id].append(duplicate)
+            with patch.object(maintenance, "PROJECTS_DIR", path),                  patch("app.media_visibility.visible_images", side_effect=lambda hid, items: items),                  patch.object(maintenance, "get_house", side_effect=lambda x: target if x == target["id"] else source),                  patch.object(maintenance, "list_media", side_effect=lambda x: media[x]), \
+                 patch.object(maintenance, "list_sources", return_value=[{"description": "Das Haupthaus verfügt über eine Wohnnutzfläche von ca. 135 m². Das Gästehaus hat eine Gesamtwohnnutzfläche von rund 43 m²."}]),                  patch.object(maintenance, "backup_before_merge", return_value="/safe") as backup,                  patch("app.house_merge.merge_houses", return_value={"target_house_id": target["id"]}) as merged:
+                preview = maintenance.merge_preview(target["id"], source["id"])
+                pairs = preview["match"]["similar_photo_pairs"]
+                self.assertEqual(preview["match"]["shared_image_hashes"], 0)
+                self.assertEqual(len(pairs), 2)
+                with self.assertRaises(HTTPException):
+                    maintenance.merge_checked(target["id"], source["id"], "same_address_and_photo_verified", pairs)
+                with self.assertRaises(HTTPException):
+                    maintenance.merge_checked(target["id"], source["id"], "same_address_and_photo_verified", [pairs[0], pairs[0]], "135 m² main house plus 43 m² guesthouse")
+                backup.assert_not_called()
+                result = maintenance.merge_checked(target["id"], source["id"], "same_address_and_photo_verified", pairs, "135 m² main house plus 43 m² guesthouse")
+                self.assertTrue(result["merged"])
+                backup.assert_called_once_with(target["id"], source["id"])
+                merged.assert_called_once_with(target["id"], source["id"])
+                backup.reset_mock()
+                source["exact_address"] = "Test 66, 8553 Test"
+                with self.assertRaises(HTTPException):
+                    maintenance.merge_checked(target["id"], source["id"], "same_address_and_photo_verified", pairs, "135 m² main house plus 43 m² guesthouse")
+                backup.assert_not_called()
+                source["exact_address"] = target["exact_address"]
+                media[source["id"]][1]["original_url"] = "https://example.test/ChatGPT%20Image.jpg"
+                reduced = maintenance.merge_preview(target["id"], source["id"])
+                self.assertEqual(len(reduced["match"]["similar_photo_pairs"]), 1)
+                with self.assertRaises(HTTPException):
+                    maintenance.merge_checked(target["id"], source["id"], "same_address_and_photo_verified", pairs, "135 m² main house plus 43 m² guesthouse")
+                backup.assert_not_called()
+
+    def test_exact_address_conflict_blocks_even_existing_matching_title_path(self):
+        target = {"id": "11111111", "title": "Same title", "price_eur": 369000,
+                  "living_area_m2": 220, "plot_area_m2": 1198, "exact_address":"A 1"}
+        source = {**target, "id": "22222222", "exact_address":"A 2"}
+        with patch.object(maintenance, "get_house", side_effect=lambda x: target if x == target["id"] else source),              patch.object(maintenance, "list_media", return_value=[]),              patch.object(maintenance, "backup_before_merge") as backup:
+            with self.assertRaises(HTTPException):
+                maintenance.merge_checked(target["id"], source["id"])
+            backup.assert_not_called()
 
 
 if __name__ == "__main__":
