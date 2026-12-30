@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.23
+
+- Suchprofile mit PLZ-Karte, mobiler Ortsauswahl, Reglern und exakten Zahlenfeldern; bestehende Profile und Werte bleiben erhalten.
+- Zusätzliche Haus-Kaufportale Keinmakler und Raiffeisen Immobilien (Raiffeisen-Zugriff abhängig vom Portal; Fehler werden nicht als Offline-Inserate gewertet).
+- Energieklasse ohne numerischen HWB erzeugt keinen erfundenen Energiekennwert; Wohnungsangebote werden zur Prüfung markiert.
+
 ## 0.17.22
 
 - Musterbilder pro Hausakte gesammelt ausblenden und bei Bedarf wieder einblenden. Originaldateien bleiben erhalten.

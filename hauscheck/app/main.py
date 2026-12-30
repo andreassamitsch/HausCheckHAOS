@@ -383,6 +383,10 @@ def evaluate_candidate(profile: dict[str, object], parsed: ParsedListing) -> tup
     hard_reject = False
     review = False
 
+    if re.match(r"^\s*(?:wohnung|eigentumswohnung|maisonette|penthouse)\b", parsed.title or "", re.I):
+        review = True
+        reasons.append("Wohnung oder Teileigentum statt eigenständigem Haus prüfen")
+
     max_price = optional_int(str(profile.get("max_price_eur") or ""))
     soft_max = optional_int(str(profile.get("soft_max_price_eur") or ""))
     min_living = optional_float(str(profile.get("min_living_area_m2") or ""))
