@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.26
+
+- Schilcherland-Bilder aus Original-Lightbox-/Galerielinks statt zu kleiner Thumbnails. Nur ausdrücklich belegte Immobilien-Galerie erhält begrenzten Thumbnail-Fallback.
+- Grundstücksfläche und expliziter Energieausweis auch im Beschreibungstext auslesen.
+
 ## 0.17.25
 
 - Köppl Immobilien, Schilcherland Real, s REAL, Immobilien Resch und Schmuck Immobilien als regionale Direktquellen; klare Kaufangebote, geprüfte Ortszuordnung und PLZ-Filter. Mehrere Wohneinheiten oder unvollständige Angaben bleiben in der Prüfung.

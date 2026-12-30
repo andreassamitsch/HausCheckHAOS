@@ -842,16 +842,29 @@ async def download_pending_media_files(house_id: str, limit: int = 120) -> None:
         raise HTTPException(status_code=404, detail="Hausakte nicht gefunden")
     hdir = project_dir(house_id)
     media = [m for m in list_media(house_id) if m.get("download_status") == "pending" and m.get("original_url")]
+    gallery_cache={}
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as client:
         for item in media[:limit]:
             try:
                 url = item["original_url"]
+                from app.local_broker_portals import confirmed_schilcher_gallery
+                source_key=item.get("source_id")
+                if source_key not in gallery_cache and item.get("kind")=="image":
+                    gallery_cache[source_key]=confirmed_schilcher_gallery(house_id,item)
+                gallery=gallery_cache.get(source_key,{})
+                fallback=gallery.get(url)
                 response = await client.get(url)
+                # A missing original may fall back to the exact public thumbnail shown
+                # beside it in the saved property gallery, never a synthesized URL.
+                if response.status_code in {404,410} and fallback:
+                    response=await client.get(fallback)
                 response.raise_for_status()
                 content = response.content
                 kind = item.get("kind") or "image"
                 meta = image_meta(content) if kind == "image" else binary_meta(content)
-                if kind == "image" and is_too_small_for_gallery(meta.get("width"), meta.get("height")):
+                if kind == "image" and is_too_small_for_gallery(meta.get("width"), meta.get("height")) and not (
+                    url in gallery and (meta.get("width") or 0)>=400 and (meta.get("height") or 0)>=250
+                ):
                     update_media(item["id"], {**meta, "mime_type": response.headers.get("content-type"), "download_status": "skipped", "download_error": f"zu kleines Bild / vermutlich Logo oder UI-Grafik ({meta.get('width')}x{meta.get('height')})"})
                     continue
                 duplicate = find_media_by_hash(house_id, kind, str(meta["content_hash"]))

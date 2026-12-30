@@ -93,6 +93,51 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual((q.price_eur,q.living_area_m2,q.plot_area_m2,q.location_text),(359000,154,4200,"8551 Wies"))
         self.assertTrue(q.warnings)
 
+    def test_schilcher_original_gallery_and_fallback(self):
+        from app.local_broker_portals import schilcher_gallery_images
+        prefix="https://www.schilcherland-real.com/wp-content/uploads/2025/06/"
+        raw='<div class="entry-content"><img src="'+prefix+'logo.png"><a class="et_pb_lightbox_image" href="'+prefix+'IMG_8211.jpg"><img src="'+prefix+'IMG_8211.jpg"></a><div class="et_pb_gallery_image"><a href="'+prefix+'IMG_8219.jpg"><img src="'+prefix+'IMG_8219-400x284.jpg"></a></div><div class="et_pb_gallery_image"><img src="'+prefix+'IMG_8218-400x284.jpg"></div><div class="et_pb_gallery_image"><img src="'+prefix+'logo.png"></div></div>'
+        result=schilcher_gallery_images(raw)
+        self.assertEqual(list(result),[prefix+"IMG_8211.jpg",prefix+"IMG_8219.jpg",prefix+"IMG_8218-400x284.jpg"])
+        self.assertEqual(result[prefix+"IMG_8219.jpg"],prefix+"IMG_8219-400x284.jpg")
+        self.assertIsNone(result[prefix+"IMG_8218-400x284.jpg"])
+        raw='<div class="entry-content"><div class="header-content"><h1>HK 527</h1>Bad Schwanberg</div><div class="et_pb_text_inner">Objekt HK 527</div><div class="et_pb_text_inner">Gründerzeitvilla</div><div class="et_pb_text_inner">Das Grundstück hat eine Fläche von ca. 558m². Energieausweis: HWB: 226 fGEE: 2,64 Kaufpreis: € 219.000,–</div><div class="et_pb_text_inner">Wohnfläche ca. 196,20m²</div><div class="et_pb_text_inner">Kaufpreis: € 219.000,–</div><div class="et_pb_text_inner">BILDERGALERIE</div></div>'
+        p=portals.parse("https://www.schilcherland-real.com/kauf/haeuser/hk-527/",raw)
+        self.assertEqual((p.price_eur,p.living_area_m2,p.plot_area_m2,p.energy_hwb,p.energy_fgee),(219000,196.2,558,226,2.64))
+
+    def test_confirmed_schilcher_thumbnail_download_only(self):
+        import asyncio
+        import httpx
+        from io import BytesIO
+        from PIL import Image
+        from app.local_broker_portals import confirmed_schilcher_gallery
+        from app import search_performance
+        prefix="https://www.schilcherland-real.com/wp-content/uploads/2025/06/"
+        original=prefix+"IMG_8219.jpg"
+        thumb=prefix+"IMG_8219-400x284.jpg"
+        unrelated=prefix+"outside-400x284.jpg"
+        house=storage.create_house({"title":"Gallery regression"})
+        hid=house["id"]
+        path=storage.project_dir(hid)/"html"/"gallery.html"
+        path.write_text('<div class="entry-content"><div class="et_pb_gallery_image"><a href="'+original+'"><img src="'+thumb+'"></a></div><img src="'+unrelated+'"></div>')
+        source=storage.create_source(hid,{"source_name":"schilcherland-real.com","source_url":"https://www.schilcherland-real.com/kauf/haeuser/hk-547/","raw_html_path":str(path)})
+        first=storage.add_media(hid,{"source_id":source["id"],"kind":"image","original_url":original})
+        second=storage.add_media(hid,{"source_id":source["id"],"kind":"image","original_url":unrelated})
+        self.assertEqual(confirmed_schilcher_gallery(hid,first),{original:thumb})
+        self.assertFalse(confirmed_schilcher_gallery("other",first))
+        data=BytesIO();Image.new("RGB",(400,284),"blue").save(data,"JPEG");blob=data.getvalue()
+        real_client=httpx.AsyncClient
+        calls=[]
+        def handler(req):
+            calls.append(str(req.url))
+            if str(req.url)==original:return httpx.Response(404,request=req)
+            return httpx.Response(200,content=blob,headers={"content-type":"image/jpeg"},request=req)
+        with patch.object(httpx,"AsyncClient",side_effect=lambda *a,**kw:real_client(*a,transport=httpx.MockTransport(handler),**kw)):
+            asyncio.run(search_performance._ORIGINAL_MEDIA_DOWNLOAD(hid))
+        self.assertEqual(calls[calls.index(original)+1],thumb)
+        self.assertEqual(storage.get_media(first["id"])["download_status"],"downloaded")
+        self.assertEqual(storage.get_media(second["id"])["download_status"],"skipped")
+
     def test_sreal_resch_schmuck_real_detail_shapes(self):
         from app import local_broker_portals as b
         sreal="https://www.sreal.at/de/immobilie/961-36077/idyllisches-anwesen"

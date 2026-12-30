@@ -51,6 +51,51 @@ def cards(source,soup,url):
         target=urljoin(url,a["href"])
         yield target,postcode(city)
 
+def schilcher_gallery_images(html):
+    """Property gallery/lightbox only: original link first, real thumbnail fallback."""
+    soup=html if hasattr(html,"select") else BeautifulSoup(html,"html.parser")
+    result={}
+    def safe(raw):
+        if not raw:return None
+        u=urlsplit(urljoin(URLS[SCHILCHER],raw))
+        if (u.hostname or "").removeprefix("www.")!=SCHILCHER or not u.path.startswith("/wp-content/uploads/"):return None
+        if not re.search(r"\.(?:jpe?g|png|webp)$",u.path,re.I):return None
+        if re.search(r"(?:logo|placeholder|icon|avatar|dummy|spinner|banner)",u.path,re.I):return None
+        return u.geturl()
+    # Cover (lightbox) before gallery; gallery links are the actual originals.
+    for img in soup.select(".entry-content a.et_pb_lightbox_image img, .entry-content .et_pb_gallery_image img, .entry-content .et_pb_gallery img"):
+        a=img.find_parent("a",href=True)
+        thumb=safe(img.get("src") or img.get("data-src"))
+        original=safe(a.get("href")) if a else None
+        if not original:
+            choices=[]
+            for item in str(img.get("srcset") or "").split(","):
+                parts=item.strip().split()
+                if parts and safe(parts[0]):
+                    size=int(parts[1][:-1]) if len(parts)>1 and re.fullmatch(r"\d+w",parts[1]) else 0
+                    choices.append((size,safe(parts[0])))
+            if choices:original=max(choices)[1]
+        preferred=original or thumb
+        if preferred:
+            fallback=thumb if thumb and thumb!=preferred else None
+            if preferred not in result or (not result[preferred] and fallback):result[preferred]=fallback
+    return result
+
+
+def confirmed_schilcher_gallery(house_id,item):
+    """Verify fallback provenance from saved listing HTML, never merely a URL pattern."""
+    from pathlib import Path
+    from app.storage import get_source,project_dir
+    try:
+        source=get_source(str(item.get("source_id") or ""))
+        if not source or source.get("source_name")!=SCHILCHER or source.get("house_id")!=house_id:return {}
+        if urlsplit(str(source.get("source_url") or "")).hostname not in {SCHILCHER,"www."+SCHILCHER}:return {}
+        path=Path(str(source.get("raw_html_path") or "")).resolve()
+        path.relative_to(project_dir(house_id).resolve())
+        return schilcher_gallery_images(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError,TypeError):return {}
+
+
 def parse(source,url,html,ident,number,label_number):
     s=BeautifulSoup(html,"html.parser")
     if source in (SREAL,RESCH,SCHMUCK):
@@ -88,12 +133,17 @@ def parse(source,url,html,ident,number,label_number):
         price=number(m[1].rstrip(",.")) if m else None
         living=label_number(facts,r"Wohn(?:nutz)?fläche(?:\s+(?:Haus|Haupthaus))?","m²")
         plot=label_number(facts,r"(?:Grundstücksfläche|Grundfläche)","m²")
+        if plot is None:
+            plot=label_number(desc,r"(?:Grundstücksfläche|Grundfläche|Grundstück hat eine Fläche von)","m²")
         rooms=label_number(facts,r"(?:Anzahl Zimmer|Zimmer)")
         # Multiple units may each have their own certificate; never attach guesthouse values to the main home.
         multi=bool(re.search(r"Gästehaus|Ausgedingehaus|zwei Wohnhäuser|mehrere Wohneinheiten",name+" "+desc,re.I))
         hwb=None if multi else label_number(desc,r"\bHWB",r"kWh")
+        if hwb is None and not multi:
+            v=label_number(desc,r"Energieausweis\s*:\s*HWB",r"(?=fGEE\b|kWh)")
+            if v is not None and 0<v<1000:hwb=v
         fgee=None if multi else label_number(desc,r"\bfGEE")
-        images=[x["src"] for x in detail.select(".et_pb_gallery img[src]") if "/wp-content/uploads/" in x["src"]]
+        images=list(schilcher_gallery_images(s))
         heating=None
     code=postcode(city)
     p=ParsedListing(source,url,ident,name,desc,int(price) if price else None,living,plot,rooms,(code+" " if code else "")+city,"municipality_only")
